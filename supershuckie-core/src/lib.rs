@@ -9,16 +9,23 @@ extern crate std;
 use crate::emulator::{EmulatorCore, Input, PartialReplayRecordMetadata, RunTime};
 use alloc::borrow::ToOwned;
 use alloc::boxed::Box;
+use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::{Display, Formatter};
 use core::num::NonZeroU64;
-use alloc::collections::BTreeMap;
 use supershuckie_replay_recorder::replay_file::playback::{ReplayFilePlayer, ReplaySeekError};
-use supershuckie_replay_recorder::replay_file::record::{NonBlockingReplayFileRecorder, ReplayFileRecorder, ReplayFileRecorderFns, ReplayFileSink, ReplayFileWriteError};
-use supershuckie_replay_recorder::replay_file::{blake3_hash_to_ascii, ReplayFileMetadata, ReplayHeaderBlake3Hash, ReplayPatchFormat};
-use supershuckie_replay_recorder::{ByteVec, Packet, SignedInteger, TimestampMillis, UnsignedInteger};
+use supershuckie_replay_recorder::replay_file::record::{
+    NonBlockingReplayFileRecorder, ReplayFileRecorder, ReplayFileRecorderFns, ReplayFileSink,
+    ReplayFileWriteError,
+};
+use supershuckie_replay_recorder::replay_file::{
+    ReplayFileMetadata, ReplayHeaderBlake3Hash, ReplayPatchFormat, blake3_hash_to_ascii,
+};
+use supershuckie_replay_recorder::{
+    ByteVec, Packet, SignedInteger, TimestampMillis, UnsignedInteger,
+};
 
 pub mod emulator;
 
@@ -76,13 +83,13 @@ pub struct SuperShuckieCore {
     frames_per_keyframe: u64,
     total_frames: u64,
     ignore_speed_changes_in_replays: bool,
-    auto_resync_keyframes_in_replays: bool
+    auto_resync_keyframes_in_replays: bool,
 }
 
 #[derive(Clone, Debug)]
 struct QueuedWrite {
     address: u32,
-    data: ByteVec
+    data: ByteVec,
 }
 
 /// Defines parameters for rapid fire.
@@ -114,14 +121,17 @@ impl Default for SuperShuckieRapidFire {
             hold_length: NonZeroU64::new(1).unwrap(),
             interval: NonZeroU64::new(1).unwrap(),
             current_frame: 0,
-            total_frames: 0
+            total_frames: 0,
         }
     }
 }
 
 impl SuperShuckieCore {
     /// Wrap `emulator_core`.
-    pub fn new(emulator_core: Box<dyn EmulatorCore>, mut timestamp_provider: Box<dyn MonotonicTimestampProvider>) -> Self {
+    pub fn new(
+        emulator_core: Box<dyn EmulatorCore>,
+        mut timestamp_provider: Box<dyn MonotonicTimestampProvider>,
+    ) -> Self {
         Self {
             replay_file_recorder: None,
             base_input: Input::default(),
@@ -146,7 +156,7 @@ impl SuperShuckieCore {
             core: emulator_core,
             timestamp_provider,
             ignore_speed_changes_in_replays: false,
-            auto_resync_keyframes_in_replays: false
+            auto_resync_keyframes_in_replays: false,
         }
     }
 
@@ -163,6 +173,18 @@ impl SuperShuckieCore {
     /// Get the current replay counters.
     pub fn get_replay_counters(&self) -> Option<&BTreeMap<String, SignedInteger>> {
         self.replay_counters.as_ref()
+    }
+
+    /// Get the total emulated frames advanced by this core.
+    #[inline]
+    pub fn total_frames(&self) -> u64 {
+        self.total_frames
+    }
+
+    /// Return true if replay playback has stalled or finished.
+    #[inline]
+    pub fn is_replay_playback_finished(&self) -> bool {
+        self.replay_stalled
     }
 
     /// Get the audio sample rate, if supported.
@@ -208,17 +230,22 @@ impl SuperShuckieCore {
 
     /// Pause the current timer.
     pub fn pause_timer(&mut self) {
-        self.paused_timer_at = Some((self.total_milliseconds.0 + self.starting_milliseconds.0).into());
+        self.paused_timer_at =
+            Some((self.total_milliseconds.0 + self.starting_milliseconds.0).into());
     }
 
     /// Unpause the current timer if it is currently paused.
     pub fn unpause_timer(&mut self) {
         let Some(paused_time) = self.paused_timer_at.take() else {
-            return
+            return;
         };
         let unpaused_time = self.timestamp_provider.get_timestamp_milliseconds();
 
-        self.starting_milliseconds = self.starting_milliseconds.0.wrapping_add(unpaused_time.wrapping_sub(paused_time.0)).into();
+        self.starting_milliseconds = self
+            .starting_milliseconds
+            .0
+            .wrapping_add(unpaused_time.wrapping_sub(paused_time.0))
+            .into();
     }
 
     fn restart_timer(&mut self) {
@@ -241,11 +268,14 @@ impl SuperShuckieCore {
     }
 
     /// Mark the start of the replay, returning the timestamp.
-    /// 
+    ///
     /// Set the timer offset to the given offset.
-    pub fn mark_start(&mut self, timer_offset: TimestampMillis) -> Option<(UnsignedInteger, TimestampMillis)> {
+    pub fn mark_start(
+        &mut self,
+        timer_offset: TimestampMillis,
+    ) -> Option<(UnsignedInteger, TimestampMillis)> {
         if self.replay_file_recorder.is_none() {
-            return None
+            return None;
         }
 
         self.with_recorder(|r| r.mark_start(timer_offset));
@@ -255,7 +285,7 @@ impl SuperShuckieCore {
     /// Mark the end of the replay, returning the timestamp.
     pub fn mark_end(&mut self) -> Option<(UnsignedInteger, TimestampMillis)> {
         if self.replay_file_recorder.is_none() {
-            return None
+            return None;
         }
 
         self.with_recorder(|r| r.mark_end());
@@ -264,15 +294,15 @@ impl SuperShuckieCore {
 
     fn handle_replay(&mut self) {
         if self.replay_stalled {
-            return
+            return;
         }
 
         if self.mid_frame {
-            return
+            return;
         }
 
         let Some(mut player) = self.replay_player.take() else {
-            return
+            return;
         };
 
         loop {
@@ -280,46 +310,50 @@ impl SuperShuckieCore {
                 Ok(None) => {
                     self.replay_stalled = true;
                     break;
-                },
-                Ok(Some(n)) => {
-                    match n {
-                        Packet::NoOp => {}
-                        Packet::NextFrame { timestamp_delta } => {
-                            self.total_milliseconds = self.total_milliseconds.0.wrapping_add(timestamp_delta.0).into();
-                            break;
-                        }
-                        Packet::WriteMemory { address, data } => {
-                            self.core.write_ram(*address as u32, data.as_slice()).expect("failed to write RAM (and this was not handled)");
-                        }
-                        Packet::ChangeInput { data } => {
-                            self.core.set_input_encoded(data.as_slice());
-                        }
-                        Packet::ChangeSpeed { speed } => {
-                            self.replay_playback_speed = *speed;
-                            self.match_replay_playback_speed();
-                        }
-                        Packet::ResetConsole => {
-                            self.core.hard_reset();
-                        }
-                        Packet::LoadSaveState { state } => {
+                }
+                Ok(Some(n)) => match n {
+                    Packet::NoOp => {}
+                    Packet::NextFrame { timestamp_delta } => {
+                        self.total_milliseconds = self
+                            .total_milliseconds
+                            .0
+                            .wrapping_add(timestamp_delta.0)
+                            .into();
+                        break;
+                    }
+                    Packet::WriteMemory { address, data } => {
+                        self.core
+                            .write_ram(*address as u32, data.as_slice())
+                            .expect("failed to write RAM (and this was not handled)");
+                    }
+                    Packet::ChangeInput { data } => {
+                        self.core.set_input_encoded(data.as_slice());
+                    }
+                    Packet::ChangeSpeed { speed } => {
+                        self.replay_playback_speed = *speed;
+                        self.match_replay_playback_speed();
+                    }
+                    Packet::ResetConsole => {
+                        self.core.hard_reset();
+                    }
+                    Packet::LoadSaveState { state } => {
+                        let _ = self.core.load_save_state(state.as_slice());
+                    }
+                    Packet::Bookmark { .. } => {}
+                    Packet::Keyframe { state, .. } => {
+                        if self.auto_resync_keyframes_in_replays {
                             let _ = self.core.load_save_state(state.as_slice());
-                        },
-                        Packet::Bookmark { .. } => {}
-                        Packet::Keyframe { state, .. } => {
-                            if self.auto_resync_keyframes_in_replays {
-                                let _ = self.core.load_save_state(state.as_slice());
-                            }
-                        }
-                        Packet::DeltaKeyframe { .. } => {},
-                        Packet::CompressedBlob { .. } => unreachable!("compressed blob"),
-                        Packet::IncrementCounter { name, delta } => {
-                            self.change_replay_counter_map(&name, *delta);
                         }
                     }
-                }
+                    Packet::DeltaKeyframe { .. } => {}
+                    Packet::CompressedBlob { .. } => unreachable!("compressed blob"),
+                    Packet::IncrementCounter { name, delta } => {
+                        self.change_replay_counter_map(&name, *delta);
+                    }
+                },
                 Err(_) => {
                     self.replay_stalled = true;
-                    break
+                    break;
                 }
             }
         }
@@ -340,18 +374,20 @@ impl SuperShuckieCore {
 
     fn flush_writes(&mut self) {
         if self.replay_player.is_some() {
-            return
+            return;
         }
 
         if self.mid_frame {
-            return
+            return;
         }
 
         let mut writes = core::mem::take(&mut self.writes);
 
         for write in writes.drain(..) {
             let _ = self.core.write_ram(write.address, write.data.as_slice());
-            self.with_recorder(|recorder| recorder.write_memory(write.address as UnsignedInteger, write.data));
+            self.with_recorder(|recorder| {
+                recorder.write_memory(write.address as UnsignedInteger, write.data)
+            });
         }
 
         // reuse the allocation
@@ -377,21 +413,22 @@ impl SuperShuckieCore {
     pub fn set_rapid_fire_input(&mut self, input: Option<SuperShuckieRapidFire>) {
         let Some(mut input) = input else {
             self.rapid_fire_input = None;
-            return
+            return;
         };
 
         input.total_frames = input.hold_length.get().saturating_add(input.interval.get());
 
-        if let Some(old_input) = self.rapid_fire_input.take() && input.hold_length == old_input.hold_length && input.interval == old_input.interval {
+        if let Some(old_input) = self.rapid_fire_input.take()
+            && input.hold_length == old_input.hold_length
+            && input.interval == old_input.interval
+        {
             // copy over the duty cycle
             input.current_frame = old_input.current_frame;
-        }
-        else {
+        } else {
             // reset the duty cycle so that the button is activated on the very next frame
             if self.mid_frame {
                 input.current_frame = input.total_frames - 1;
-            }
-            else {
+            } else {
                 input.current_frame = 0;
             }
         }
@@ -412,7 +449,7 @@ impl SuperShuckieCore {
     /// Load a save state.
     pub fn load_save_state(&mut self, state: &[u8]) {
         if self.replay_player.is_some() {
-            return
+            return;
         }
 
         self.mid_frame = false;
@@ -420,8 +457,7 @@ impl SuperShuckieCore {
 
         if self.replay_file_recorder.is_some() {
             self.with_recorder(|r| r.load_save_state(state.into()));
-        }
-        else {
+        } else {
             self.mid_frame = true;
             self.finish_current_frame();
             let _ = self.core.load_save_state(state);
@@ -438,20 +474,20 @@ impl SuperShuckieCore {
     /// Modify a counter, adding `delta`.
     pub fn change_replay_counter(&mut self, name: String, delta: SignedInteger) {
         if self.replay_file_recorder.is_none() {
-            return
+            return;
         }
         self.change_replay_counter_map(&name, delta);
         self.with_recorder(|r| r.change_counter(name, delta))
     }
 
     fn change_replay_counter_map(&mut self, name: &String, delta: SignedInteger) {
-        let counters = self.replay_counters
+        let counters = self
+            .replay_counters
             .as_mut()
             .expect("replay_counters is None even though we're recording a replay");
         if let Some(v) = counters.get_mut(name) {
             *v = v.wrapping_add(delta)
-        }
-        else {
+        } else {
             counters.insert(name.to_owned(), delta);
         }
     }
@@ -459,12 +495,18 @@ impl SuperShuckieCore {
     /// Start recording a replay.
     pub fn start_recording_replay<
         FS: ReplayFileSink + Send + Sync + 'static,
-        TS: ReplayFileSink + Send + Sync + 'static
-    >(&mut self, partial_replay_record_metadata: PartialReplayRecordMetadata<FS, TS>) -> Result<(), ReplayFileWriteError> {
+        TS: ReplayFileSink + Send + Sync + 'static,
+    >(
+        &mut self,
+        partial_replay_record_metadata: PartialReplayRecordMetadata<FS, TS>,
+    ) -> Result<(), ReplayFileWriteError> {
         self.stop_recording_replay();
         self.detach_replay_player();
 
-        let console_type = self.core.replay_console_type().expect("NO CONSOLE_TYPE WHEN STARTING REPLAY OH NO");
+        let console_type = self
+            .core
+            .replay_console_type()
+            .expect("NO CONSOLE_TYPE WHEN STARTING REPLAY OH NO");
         let rom_checksum = self.core.rom_checksum().to_owned();
         let bios_checksum = self.core.bios_checksum().to_owned();
         let emulator_core_name = self.core.core_name().to_owned();
@@ -475,7 +517,8 @@ impl SuperShuckieCore {
 
         let initial_state = ByteVec::Heap(self.core.create_save_state());
         let mut initial_input_data = Vec::new();
-        self.core.encode_input(initial_input, &mut initial_input_data);
+        self.core
+            .encode_input(initial_input, &mut initial_input_data);
         self.core.set_input_encoded(&initial_input_data);
         self.restart_timer();
 
@@ -491,18 +534,16 @@ impl SuperShuckieCore {
                 patch_target_checksum: ReplayHeaderBlake3Hash::default(),
                 crop_start: None,
                 crop_end: None,
-                timer_offset: None
+                timer_offset: None,
             },
-
             ByteVec::new(),
             partial_replay_record_metadata.settings,
             self.total_milliseconds,
-
             ByteVec::Heap(initial_input_data),
             initial_speed,
             initial_state,
             partial_replay_record_metadata.final_file,
-            partial_replay_record_metadata.temp_file
+            partial_replay_record_metadata.temp_file,
         )?);
 
         self.frames_per_keyframe = partial_replay_record_metadata.frames_per_keyframe.get();
@@ -527,10 +568,9 @@ impl SuperShuckieCore {
             self.replay_counters = None;
             return if !old_recorder.is_closed() {
                 Some(old_recorder.close().is_ok())
-            }
-            else {
+            } else {
                 Some(true)
-            }
+            };
         }
 
         None
@@ -541,7 +581,12 @@ impl SuperShuckieCore {
         self.replay_file_recorder = None;
     }
 
-    fn with_recorder<F: FnOnce(&mut dyn ReplayFileRecorderFns) -> Result<(), ReplayFileWriteError>>(&mut self, what: F) {
+    fn with_recorder<
+        F: FnOnce(&mut dyn ReplayFileRecorderFns) -> Result<(), ReplayFileWriteError>,
+    >(
+        &mut self,
+        what: F,
+    ) {
         if let Some(n) = self.replay_file_recorder.as_mut() {
             let _ = what(Box::as_mut(n));
         }
@@ -549,11 +594,11 @@ impl SuperShuckieCore {
 
     fn update_input(&mut self) {
         if self.replay_player.is_some() {
-            return
+            return;
         }
 
         if self.mid_frame {
-            return
+            return;
         }
 
         if let Some(pending_input) = self.next_input.take() {
@@ -561,7 +606,9 @@ impl SuperShuckieCore {
         };
 
         let mut new_input = self.base_input;
-        if let Some(rapid_fire_input) = self.rapid_fire_input && rapid_fire_input.current_frame < rapid_fire_input.hold_length.get() {
+        if let Some(rapid_fire_input) = self.rapid_fire_input
+            && rapid_fire_input.current_frame < rapid_fire_input.hold_length.get()
+        {
             new_input |= rapid_fire_input.input;
         }
 
@@ -572,8 +619,10 @@ impl SuperShuckieCore {
         self.current_input = new_input;
         self.input_scratch_buffer.clear();
 
-        self.core.encode_input(self.current_input, &mut self.input_scratch_buffer);
-        self.core.set_input_encoded(self.input_scratch_buffer.as_slice());
+        self.core
+            .encode_input(self.current_input, &mut self.input_scratch_buffer);
+        self.core
+            .set_input_encoded(self.input_scratch_buffer.as_slice());
 
         if self.replay_file_recorder.is_some() {
             let mut data = ByteVec::with_capacity(self.input_scratch_buffer.len());
@@ -588,21 +637,25 @@ impl SuperShuckieCore {
         self.mid_frame = time.frames == 0;
 
         if let Some(rapid_fire) = self.rapid_fire_input.as_mut() {
-            rapid_fire.current_frame = rapid_fire.current_frame.wrapping_add(1) % rapid_fire.total_frames;
+            rapid_fire.current_frame =
+                rapid_fire.current_frame.wrapping_add(1) % rapid_fire.total_frames;
         }
 
         if self.replay_player.is_none() && !self.mid_frame {
-            let ms = self.timestamp_provider.get_timestamp_milliseconds() - self.starting_milliseconds.0;
+            let ms =
+                self.timestamp_provider.get_timestamp_milliseconds() - self.starting_milliseconds.0;
             self.total_milliseconds = ms.into();
 
             self.with_recorder(|f| f.next_frame(ms.into()));
         }
-
     }
 
     fn push_keyframe_if_needed(&mut self) {
-        if self.mid_frame || self.replay_file_recorder.is_none() || self.frames_since_last_keyframe < self.frames_per_keyframe {
-            return
+        if self.mid_frame
+            || self.replay_file_recorder.is_none()
+            || self.frames_since_last_keyframe < self.frames_per_keyframe
+        {
+            return;
         }
 
         self.frames_since_last_keyframe = 0;
@@ -612,7 +665,11 @@ impl SuperShuckieCore {
     }
 
     /// Attach a replay file player to the core.
-    pub fn attach_replay_player(&mut self, mut player: ReplayFilePlayer, allow_mismatched: bool) -> Result<(), ReplayPlayerAttachError> {
+    pub fn attach_replay_player(
+        &mut self,
+        mut player: ReplayFilePlayer,
+        allow_mismatched: bool,
+    ) -> Result<(), ReplayPlayerAttachError> {
         self.stop_recording_replay();
         self.detach_replay_player();
 
@@ -621,8 +678,11 @@ impl SuperShuckieCore {
 
         if Some(metadata.console_type) != core_console_type {
             return Err(ReplayPlayerAttachError::Incompatible {
-                description: format!("Console types don't match! (replay: {:?}, rom: {core_console_type:?})", metadata.console_type)
-            })
+                description: format!(
+                    "Console types don't match! (replay: {:?}, rom: {core_console_type:?})",
+                    metadata.console_type
+                ),
+            });
         }
 
         if !allow_mismatched {
@@ -633,19 +693,30 @@ impl SuperShuckieCore {
             let core_name = self.core.core_name();
 
             if metadata.rom_checksum != rom_checksum {
-                mismatched_list.push(ReplayPlayerMetadataMismatchKind::ROMChecksumMismatch { replay: metadata.rom_checksum, loaded: bios_checksum })
+                mismatched_list.push(ReplayPlayerMetadataMismatchKind::ROMChecksumMismatch {
+                    replay: metadata.rom_checksum,
+                    loaded: bios_checksum,
+                })
             }
 
             if metadata.bios_checksum != bios_checksum {
-                mismatched_list.push(ReplayPlayerMetadataMismatchKind::BIOSChecksumMismatch { replay: metadata.bios_checksum, loaded: bios_checksum })
+                mismatched_list.push(ReplayPlayerMetadataMismatchKind::BIOSChecksumMismatch {
+                    replay: metadata.bios_checksum,
+                    loaded: bios_checksum,
+                })
             }
 
             if metadata.emulator_core_name != core_name {
-                mismatched_list.push(ReplayPlayerMetadataMismatchKind::CoreMismatch { replay: metadata.emulator_core_name.clone(), loaded: core_name.to_owned() })
+                mismatched_list.push(ReplayPlayerMetadataMismatchKind::CoreMismatch {
+                    replay: metadata.emulator_core_name.clone(),
+                    loaded: core_name.to_owned(),
+                })
             }
 
             if !mismatched_list.is_empty() {
-                return Err(ReplayPlayerAttachError::MismatchedMetadata { issues: mismatched_list })
+                return Err(ReplayPlayerAttachError::MismatchedMetadata {
+                    issues: mismatched_list,
+                });
             }
         }
 
@@ -691,17 +762,19 @@ impl SuperShuckieCore {
 
     fn go_to_replay_frame_inner(&mut self, frame: UnsignedInteger, desired: UnsignedInteger) {
         let Some(p) = self.replay_player.as_mut() else {
-            return
+            return;
         };
 
         let desired = desired.min(p.get_total_frames().saturating_sub(1));
         if desired >= p.get_total_frames() {
-            return
+            return;
         }
 
         if let Err(e) = p.go_to_keyframe(frame) {
             match e {
-                ReplaySeekError::ReadError { error } => todo!("can't go to {frame}: {error:?} (can't handle this error TODO)"),
+                ReplaySeekError::ReadError { error } => {
+                    todo!("can't go to {frame}: {error:?} (can't handle this error TODO)")
+                }
                 ReplaySeekError::NoSuchKeyframe { best, .. } => {
                     return self.go_to_replay_frame_inner(best, desired);
                 }
@@ -709,19 +782,29 @@ impl SuperShuckieCore {
         }
 
         let Ok(Some(Packet::Keyframe { metadata, state })) = p.next_packet() else {
-            todo!("replay file is broken (no keyframe found at frame {frame}!! and error handling not yet implemented)")
+            todo!(
+                "replay file is broken (no keyframe found at frame {frame}!! and error handling not yet implemented)"
+            )
         };
 
         let speed = metadata.speed;
 
-        self.core.load_save_state(state.as_slice()).expect("replay file is broken (can't load save state) and error handling not yet implemented!");
+        self.core.load_save_state(state.as_slice()).expect(
+            "replay file is broken (can't load save state) and error handling not yet implemented!",
+        );
 
         self.mid_frame = false;
         self.total_frames = metadata.elapsed_frames;
         self.total_milliseconds = metadata.elapsed_millis;
         self.replay_stalled = false;
         self.frames_since_last_keyframe = 0;
-        self.replay_counters = Some(metadata.counters.iter().map(|c| (c.name.clone(), c.value)).collect());
+        self.replay_counters = Some(
+            metadata
+                .counters
+                .iter()
+                .map(|c| (c.name.clone(), c.value))
+                .collect(),
+        );
         self.replay_playback_speed = speed;
 
         self.match_replay_playback_speed();
@@ -767,14 +850,12 @@ pub enum ReplayPlayerAttachError {
     /// Metadata is mismatched. It may desync.
     #[allow(missing_docs)]
     MismatchedMetadata {
-        issues: Vec<ReplayPlayerMetadataMismatchKind>
+        issues: Vec<ReplayPlayerMetadataMismatchKind>,
     },
 
     /// Metadata is mismatched.
     #[allow(missing_docs)]
-    Incompatible {
-        description: String
-    }
+    Incompatible { description: String },
 }
 
 /// Describes a metadata mismatch.
@@ -783,18 +864,18 @@ pub enum ReplayPlayerAttachError {
 pub enum ReplayPlayerMetadataMismatchKind {
     ROMChecksumMismatch {
         replay: ReplayHeaderBlake3Hash,
-        loaded: ReplayHeaderBlake3Hash
+        loaded: ReplayHeaderBlake3Hash,
     },
 
     BIOSChecksumMismatch {
         replay: ReplayHeaderBlake3Hash,
-        loaded: ReplayHeaderBlake3Hash
+        loaded: ReplayHeaderBlake3Hash,
     },
 
     CoreMismatch {
         replay: String,
-        loaded: String
-    }
+        loaded: String,
+    },
 }
 
 impl Display for ReplayPlayerMetadataMismatchKind {
@@ -849,17 +930,19 @@ pub fn std_timestamp_provider() -> Box<dyn MonotonicTimestampProvider> {
 
 #[cfg(feature = "std")]
 mod std_timestamp_provider {
+    use crate::MonotonicTimestampProvider;
     use std::time::Instant;
     use supershuckie_replay_recorder::UnsignedInteger;
-    use crate::MonotonicTimestampProvider;
 
     pub struct StdTimestampProvider {
-        reference_time: Instant
+        reference_time: Instant,
     }
 
     impl StdTimestampProvider {
         pub fn new() -> Self {
-            Self { reference_time: Instant::now() }
+            Self {
+                reference_time: Instant::now(),
+            }
         }
     }
 

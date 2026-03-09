@@ -6,9 +6,12 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicU32, Ordering};
-use safeboy::rgb_encoder::encode_a8r8g8b8;
-use safeboy::{BorderMode, DirectAccessRegion, Gameboy, GameboyCallbacks, InputButton, RtcMode, RunnableInstanceFunctions, RunningGameboy, TurboMode, VBlankType};
 pub use safeboy::Model;
+use safeboy::rgb_encoder::encode_a8r8g8b8;
+use safeboy::{
+    BorderMode, DirectAccessRegion, Gameboy, GameboyCallbacks, InputButton, RtcMode,
+    RunnableInstanceFunctions, RunningGameboy, TurboMode, VBlankType,
+};
 use spin::Lazy;
 use supershuckie_replay_recorder::blake3_hash;
 use supershuckie_replay_recorder::replay_file::{ReplayConsoleType, ReplayHeaderBlake3Hash};
@@ -27,7 +30,7 @@ pub struct GameBoyColor {
 
 struct GameBoyCallbackData {
     run_frames: AtomicU32,
-    screen: UnsafeCell<ScreenData>
+    screen: UnsafeCell<ScreenData>,
 }
 
 unsafe impl Send for GameBoyCallbackData {}
@@ -35,12 +38,7 @@ unsafe impl Sync for GameBoyCallbackData {}
 
 impl GameBoyColor {
     /// Instantiate a `GameBoyColor` emulator from the given ROM.
-    pub fn new_from_rom(
-        rom: &[u8],
-        bios: &[u8],
-        sram: Option<&[u8]>,
-        model: Model
-    ) -> Self {
+    pub fn new_from_rom(rom: &[u8], bios: &[u8], sram: Option<&[u8]>, model: Model) -> Self {
         let mut core = Gameboy::new(model);
         core.set_rtc_mode(RtcMode::Accurate);
         core.load_boot_rom(bios);
@@ -59,15 +57,17 @@ impl GameBoyColor {
             pixels: dimensions.pixels.to_owned(),
             width: dimensions.width as usize,
             height: dimensions.height as usize,
-            encoding: ScreenDataEncoding::A8R8G8B8
+            encoding: ScreenDataEncoding::A8R8G8B8,
         };
 
         let callback_data = Arc::new(GameBoyCallbackData {
             run_frames: AtomicU32::new(0),
-            screen: UnsafeCell::new(screen_data)
+            screen: UnsafeCell::new(screen_data),
         });
 
-        core.set_callbacks(Some(Box::new(CallbackHandler { callback_data: callback_data.clone() })));
+        core.set_callbacks(Some(Box::new(CallbackHandler {
+            callback_data: callback_data.clone(),
+        })));
 
         let mut r = Self {
             turbo_mode: TurboMode::Disabled,
@@ -82,7 +82,7 @@ impl GameBoyColor {
 }
 
 struct CallbackHandler {
-    callback_data: Arc<GameBoyCallbackData>
+    callback_data: Arc<GameBoyCallbackData>,
 }
 
 impl GameboyCallbacks for CallbackHandler {
@@ -91,8 +91,12 @@ impl GameboyCallbacks for CallbackHandler {
         //         mutably borrowed.
         let screen = unsafe { &mut *self.callback_data.screen.get() };
 
-        screen.pixels.copy_from_slice(instance.get_pixel_buffer_pixels());
-        self.callback_data.run_frames.fetch_add(1, Ordering::Relaxed);
+        screen
+            .pixels
+            .copy_from_slice(instance.get_pixel_buffer_pixels());
+        self.callback_data
+            .run_frames
+            .fetch_add(1, Ordering::Relaxed);
     }
 }
 
@@ -111,7 +115,7 @@ fn pokeabyte_protocol_region_from_address(address: u32) -> Option<(DirectAccessR
         // HRAM
         0xFF80..=0xFFFE => Some((DirectAccessRegion::HRAM, address as usize - 0xFF80)),
 
-        _ => None
+        _ => None,
     }
 }
 
@@ -174,7 +178,9 @@ impl EmulatorCore for GameBoyColor {
     }
 
     fn load_save_state(&mut self, state: &[u8]) -> Result<(), String> {
-        self.core.load_save_state(state).map_err(|e| alloc::format!("{e:?}"))
+        self.core
+            .load_save_state(state)
+            .map_err(|e| alloc::format!("{e:?}"))
     }
 
     fn encode_input(&self, input: Input, into: &mut Vec<u8>) {
@@ -191,7 +197,11 @@ impl EmulatorCore for GameBoyColor {
 
     #[inline]
     fn set_input_encoded(&mut self, input: &[u8]) {
-        debug_assert!(input.len() == 1, "set_input_encoded with wrong number of bytes {}", input.len());
+        debug_assert!(
+            input.len() == 1,
+            "set_input_encoded with wrong number of bytes {}",
+            input.len()
+        );
         self.core.set_input_button_mask(input[0]);
     }
 
@@ -233,8 +243,8 @@ impl EmulatorCore for GameBoyColor {
             true => Some(ReplayConsoleType::GameBoyColor),
             false => match self.core.is_sgb() {
                 false => Some(ReplayConsoleType::GameBoy),
-                true => Some(ReplayConsoleType::SuperGameBoy2)
-            }
+                true => Some(ReplayConsoleType::SuperGameBoy2),
+            },
         }
     }
 
@@ -252,13 +262,11 @@ impl EmulatorCore for GameBoyColor {
     fn core_name(&self) -> &'static str {
         if self.core.is_hle_sgb() {
             GB_VERSION_WITH_HACKS.as_str()
-        }
-        else {
+        } else {
             safeboy::GB_VERSION
         }
     }
 }
 
-static GB_VERSION_WITH_HACKS: Lazy<String> = Lazy::new(|| {
-    alloc::format!("{} with SGB intro skipped", safeboy::GB_VERSION)
-});
+static GB_VERSION_WITH_HACKS: Lazy<String> =
+    Lazy::new(|| alloc::format!("{} with SGB intro skipped", safeboy::GB_VERSION));

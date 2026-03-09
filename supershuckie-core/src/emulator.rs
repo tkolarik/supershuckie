@@ -1,22 +1,26 @@
 //! Functionality for emulator cores.
 
-mod game_boy_color;
-mod null;
-mod nintendo_ds;
 mod game_boy_advance;
+mod game_boy_color;
+mod nintendo_ds;
+mod null;
 
 use alloc::string::String;
 
-pub use game_boy_color::*;
-pub use null::*;
-pub use nintendo_ds::*;
 pub use game_boy_advance::*;
+pub use game_boy_color::*;
+pub use nintendo_ds::*;
+pub use null::*;
 
 use alloc::vec::Vec;
 use core::num::NonZeroU64;
 use supershuckie_replay_recorder::ByteVec;
-use supershuckie_replay_recorder::replay_file::{ReplayConsoleType, ReplayHeaderBlake3Hash, ReplayPatchFormat};
-use supershuckie_replay_recorder::replay_file::record::{ReplayFileRecorderSettings, ReplayFileSink};
+use supershuckie_replay_recorder::replay_file::record::{
+    ReplayFileRecorderSettings, ReplayFileSink,
+};
+use supershuckie_replay_recorder::replay_file::{
+    ReplayConsoleType, ReplayHeaderBlake3Hash, ReplayPatchFormat,
+};
 
 /// Emulator core functionality.
 pub trait EmulatorCore: Send + 'static {
@@ -100,7 +104,7 @@ pub trait EmulatorCore: Send + 'static {
     fn read_audio(&mut self, _out: &mut [i16]) -> usize {
         0
     }
-    
+
     /// Return true if the core is a null core.
     #[inline]
     fn is_null(&self) -> bool {
@@ -112,7 +116,7 @@ pub trait EmulatorCore: Send + 'static {
 #[derive(Copy, Clone, PartialEq, Debug)]
 pub struct RunTime {
     /// Frames passed.
-    pub frames: u64
+    pub frames: u64,
 }
 
 /// Describes a current input state.
@@ -134,7 +138,7 @@ pub struct Input {
     pub x: bool,
     pub y: bool,
 
-    pub touch: Option<(u8, u8)>
+    pub touch: Option<(u8, u8)>,
 }
 
 impl Default for Input {
@@ -169,18 +173,18 @@ impl Input {
     #[inline]
     pub const fn is_empty(&self) -> bool {
         !self.a
-        && !self.b
-        && !self.start
-        && !self.select
-        && !self.d_up
-        && !self.d_down
-        && !self.d_left
-        && !self.d_right
-        && !self.l
-        && !self.r
-        && !self.x
-        && !self.y
-        && self.touch.is_none()
+            && !self.b
+            && !self.start
+            && !self.select
+            && !self.d_up
+            && !self.d_down
+            && !self.d_left
+            && !self.d_right
+            && !self.l
+            && !self.r
+            && !self.x
+            && !self.y
+            && self.touch.is_none()
     }
 }
 
@@ -243,7 +247,7 @@ impl core::ops::Not for Input {
             r: !self.r,
             x: !self.x,
             y: !self.y,
-            touch: None
+            touch: None,
         }
     }
 }
@@ -279,7 +283,7 @@ pub struct ScreenData {
     /// Encoding to use.
     ///
     /// Note: This is not allowed to change.
-    pub encoding: ScreenDataEncoding
+    pub encoding: ScreenDataEncoding,
 }
 
 impl Default for ScreenData {
@@ -288,7 +292,7 @@ impl Default for ScreenData {
             pixels: Vec::new(),
             width: 0,
             height: 0,
-            encoding: ScreenDataEncoding::A8R8G8B8
+            encoding: ScreenDataEncoding::A8R8G8B8,
         }
     }
 }
@@ -298,7 +302,7 @@ impl Default for ScreenData {
 #[repr(u32)]
 pub enum ScreenDataEncoding {
     /// 0xAARRGGBB
-    A8R8G8B8
+    A8R8G8B8,
 }
 
 fn _ensure_emulator_core_is_dyn_compatible(_core: &dyn EmulatorCore) {}
@@ -306,7 +310,7 @@ fn _ensure_emulator_core_is_dyn_compatible(_core: &dyn EmulatorCore) {}
 /// Partial recording metadata for a SuperShuckie core replay.
 pub struct PartialReplayRecordMetadata<
     FS: ReplayFileSink + Send + Sync + 'static,
-    TS: ReplayFileSink + Send + Sync + 'static
+    TS: ReplayFileSink + Send + Sync + 'static,
 > {
     /// Name of the ROM (can also be the filename)
     pub rom_name: String,

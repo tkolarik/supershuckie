@@ -48,3 +48,9 @@ Run `build.sh` and locate the executables in the `build` directory.
 ### Windows
 
 TODO
+
+## Benchmarking
+
+A headless `supershuckie-benchmark` executable is built alongside the GUI target for local throughput and regression testing.
+
+See [docs/benchmarking.md](docs/benchmarking.md) for usage and recommended replay/demo workflow.

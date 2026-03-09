@@ -1,14 +1,14 @@
+use serde::de::{Error, Visitor};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::ffi::{CStr, CString};
 use std::fmt::Formatter;
 use std::str::FromStr;
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use serde::de::{Error, Visitor};
 
 /// A string that is guaranteed to be UTF-8 while also having its buffer being null-terminated.
 #[repr(transparent)]
 #[derive(Clone, PartialEq, Default, Debug)]
 pub struct UTF8CString {
-    inner: CString
+    inner: CString,
 }
 
 impl core::fmt::Display for UTF8CString {
@@ -29,7 +29,7 @@ impl Serialize for UTF8CString {
 impl<'de> Deserialize<'de> for UTF8CString {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
-        D: Deserializer<'de>
+        D: Deserializer<'de>,
     {
         deserializer.deserialize_str(UTF8CStringVisitor)
     }
@@ -45,10 +45,10 @@ impl<'de> Visitor<'de> for UTF8CStringVisitor {
 
     fn visit_str<E>(self, v: &str) -> Result<Self::Value, E>
     where
-        E: Error
+        E: Error,
     {
         if v.contains(|i| i == 0u8 as char) {
-            return Err(Error::custom("nul char found (not allowed)"))
+            return Err(Error::custom("nul char found (not allowed)"));
         }
 
         Ok(UTF8CString::from_str(v))
@@ -56,10 +56,10 @@ impl<'de> Visitor<'de> for UTF8CStringVisitor {
 
     fn visit_string<E>(self, v: String) -> Result<Self::Value, E>
     where
-        E: Error
+        E: Error,
     {
         if v.contains(|i| i == 0u8 as char) {
-            return Err(Error::custom("nul char found (not allowed)"))
+            return Err(Error::custom("nul char found (not allowed)"));
         }
 
         Ok(UTF8CString::from_str(v.as_str()))
@@ -69,17 +69,23 @@ impl<'de> Visitor<'de> for UTF8CStringVisitor {
 impl UTF8CString {
     #[inline]
     pub fn new<T: Into<Vec<u8>>>(what: T) -> Self {
-        Self { inner: CString::new(what).expect("UTF8CString::new failed") }
+        Self {
+            inner: CString::new(what).expect("UTF8CString::new failed"),
+        }
     }
 
     #[inline]
     pub fn from_str(str: &str) -> Self {
-        Self { inner: CString::from_str(str).expect("UTF8CString::from_str failed") }
+        Self {
+            inner: CString::from_str(str).expect("UTF8CString::from_str failed"),
+        }
     }
 
     #[inline]
     pub fn from_cstr(str: &CStr) -> Self {
-        Self { inner: str.to_owned() }
+        Self {
+            inner: str.to_owned(),
+        }
     }
 
     #[inline]

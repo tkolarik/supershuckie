@@ -1,10 +1,10 @@
 use crate::emulator::{EmulatorCore, Input, RunTime, ScreenData, ScreenDataEncoding};
+use crate::{MonotonicTimestampProvider, TimestampMicros};
 use alloc::{borrow::ToOwned, string::String, vec::Vec};
-use std::prelude::rust_2015::Box;
 use mgba_rs::Core;
+use std::prelude::rust_2015::Box;
 use supershuckie_replay_recorder::blake3_hash;
 use supershuckie_replay_recorder::replay_file::{ReplayConsoleType, ReplayHeaderBlake3Hash};
-use crate::{MonotonicTimestampProvider, TimestampMicros};
 
 /// Emulator instance using mGBA.
 pub struct GameBoyAdvance {
@@ -14,7 +14,7 @@ pub struct GameBoyAdvance {
     screen: ScreenData,
     last_frame_microseconds: TimestampMicros,
     microseconds_per_frames: TimestampMicros,
-    clock: Box<dyn MonotonicTimestampProvider>
+    clock: Box<dyn MonotonicTimestampProvider>,
 }
 
 // ~59.7 Hz
@@ -22,19 +22,25 @@ const DEFAULT_MICROSECONDS_PER_FRAME: TimestampMicros = 16742;
 
 impl GameBoyAdvance {
     /// Instantiate from a ROM.
-    pub fn new_from_rom(rom: &[u8], sram: Option<&[u8]>, bios: &[u8], clock: Box<dyn MonotonicTimestampProvider>) -> Self {
+    pub fn new_from_rom(
+        rom: &[u8],
+        sram: Option<&[u8]>,
+        bios: &[u8],
+        clock: Box<dyn MonotonicTimestampProvider>,
+    ) -> Self {
         Self {
             rom_checksum: blake3_hash(rom),
             screen: ScreenData {
                 pixels: alloc::vec![0u32; 240*160],
                 width: 240,
                 height: 160,
-                encoding: ScreenDataEncoding::A8R8G8B8
+                encoding: ScreenDataEncoding::A8R8G8B8,
             },
             last_frame_microseconds: 0,
             bios_checksum: blake3_hash(bios),
             microseconds_per_frames: DEFAULT_MICROSECONDS_PER_FRAME,
-            core: Core::new(rom, sram.unwrap_or(&[]), bios).expect("failed to make a core (TODO: HANDLE THIS ERROR)"),
+            core: Core::new(rom, sram.unwrap_or(&[]), bios)
+                .expect("failed to make a core (TODO: HANDLE THIS ERROR)"),
             clock,
         }
     }
@@ -45,20 +51,19 @@ impl EmulatorCore for GameBoyAdvance {
         let expected_next = self.last_frame_microseconds + self.microseconds_per_frames;
         let now = self.clock.get_timestamp_microseconds();
         if now < expected_next {
-            return RunTime {
-                frames: 0
-            }
+            return RunTime { frames: 0 };
         }
 
         let rval = self.run_unlocked();
 
         // if our clock is way too far behind, limit it a bit
-        let several_frames_ago = self.clock
+        let several_frames_ago = self
+            .clock
             .get_timestamp_microseconds()
             .saturating_sub(self.microseconds_per_frames * 16);
 
-        self.last_frame_microseconds = (self.last_frame_microseconds + self.microseconds_per_frames)
-            .max(several_frames_ago);
+        self.last_frame_microseconds =
+            (self.last_frame_microseconds + self.microseconds_per_frames).max(several_frames_ago);
 
         rval
     }
@@ -67,7 +72,12 @@ impl EmulatorCore for GameBoyAdvance {
         self.core.run_frame();
 
         // TODO: implement A8B8G8R8 so we don't have to do this swizzling
-        for (a, &pixel) in self.screen.pixels.iter_mut().zip(self.core.get_pixels().iter()) {
+        for (a, &pixel) in self
+            .screen
+            .pixels
+            .iter_mut()
+            .zip(self.core.get_pixels().iter())
+        {
             let r = (pixel >> 16) & 0xFF;
             let g = pixel & 0xFF00;
             let b = (pixel << 16) & 0xFF0000;
@@ -75,20 +85,26 @@ impl EmulatorCore for GameBoyAdvance {
             *a = 0xFF000000 | r | g | b;
         }
 
-        RunTime {
-            frames: 1
-        }
+        RunTime { frames: 1 }
     }
 
     fn read_ram(&self, address: u32, into: &mut [u8]) -> Result<(), &'static str> {
         let ram_requested = match address {
-            0x2000000..0x2040000 => self.core.get_ewram().get((address - 0x2000000) as usize..).expect("failed to get EWRAM"),
-            0x3000000..0x3008000 => self.core.get_iwram().get((address - 0x3000000) as usize..).expect("failed to get IWRAM"),
-            _ => return Err("unknown address")
+            0x2000000..0x2040000 => self
+                .core
+                .get_ewram()
+                .get((address - 0x2000000) as usize..)
+                .expect("failed to get EWRAM"),
+            0x3000000..0x3008000 => self
+                .core
+                .get_iwram()
+                .get((address - 0x3000000) as usize..)
+                .expect("failed to get IWRAM"),
+            _ => return Err("unknown address"),
         };
 
         let Some(ram_slice) = ram_requested.get(..into.len()) else {
-            return Err("invalid range (went outside of the region)")
+            return Err("invalid range (went outside of the region)");
         };
 
         into.copy_from_slice(ram_slice);
@@ -97,13 +113,21 @@ impl EmulatorCore for GameBoyAdvance {
 
     fn write_ram(&mut self, address: u32, from: &[u8]) -> Result<(), &'static str> {
         let ram_requested = match address {
-            0x2000000..0x2040000 => self.core.get_ewram_mut().get_mut((address - 0x2000000) as usize..).expect("failed to get EWRAM mutably"),
-            0x3000000..0x3008000 => self.core.get_iwram_mut().get_mut((address - 0x3000000) as usize..).expect("failed to get IWRAM mutably"),
-            _ => return Err("unknown address")
+            0x2000000..0x2040000 => self
+                .core
+                .get_ewram_mut()
+                .get_mut((address - 0x2000000) as usize..)
+                .expect("failed to get EWRAM mutably"),
+            0x3000000..0x3008000 => self
+                .core
+                .get_iwram_mut()
+                .get_mut((address - 0x3000000) as usize..)
+                .expect("failed to get IWRAM mutably"),
+            _ => return Err("unknown address"),
         };
 
         let Some(ram_slice) = ram_requested.get_mut(..from.len()) else {
-            return Err("invalid range (went outside of the region)")
+            return Err("invalid range (went outside of the region)");
         };
 
         ram_slice.copy_from_slice(from);
@@ -112,7 +136,8 @@ impl EmulatorCore for GameBoyAdvance {
 
     #[inline]
     fn set_speed(&mut self, speed: f64) {
-        self.microseconds_per_frames = (DEFAULT_MICROSECONDS_PER_FRAME as f64 / speed).clamp(0.0, u32::MAX as f64) as u64;
+        self.microseconds_per_frames =
+            (DEFAULT_MICROSECONDS_PER_FRAME as f64 / speed).clamp(0.0, u32::MAX as f64) as u64;
     }
 
     #[inline]
@@ -134,15 +159,16 @@ impl EmulatorCore for GameBoyAdvance {
 
     #[inline]
     fn create_save_state(&self) -> Vec<u8> {
-        self.core.create_save_state().expect("failed to create GBA save state")
+        self.core
+            .create_save_state()
+            .expect("failed to create GBA save state")
     }
 
     #[inline]
     fn load_save_state(&mut self, state: &[u8]) -> Result<(), String> {
         if self.core.load_save_state(state) {
             Ok(())
-        }
-        else {
+        } else {
             Err("loading save state to mGBA failed".to_owned())
         }
     }
@@ -168,7 +194,7 @@ impl EmulatorCore for GameBoyAdvance {
     #[inline]
     fn set_input_encoded(&mut self, input: &[u8]) {
         let [a, b] = input else {
-            return self.set_input_encoded(&[0,0])
+            return self.set_input_encoded(&[0, 0]);
         };
         self.core.set_input(u16::from_le_bytes([*a, *b]))
     }

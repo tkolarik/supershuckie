@@ -64,6 +64,29 @@ struct SuperShuckieFrontendRaw *supershuckie_frontend_new(
 );
 
 /**
+ * Run a headless benchmark and write a JSON report to output_path.
+ *
+ * Replay and save-state paths may be null. If both are null, the benchmark starts from power-on.
+ *
+ * Returns false and writes an error if setup or execution fails.
+ *
+ * Safety:
+ * - rom_path and output_path must not be null
+ * - error must be null or point to at least error_len writable bytes
+ */
+bool supershuckie_run_benchmark(
+    const char *rom_path,
+    const char *replay_path,
+    const char *save_state_path,
+    const char *output_path,
+    uint64_t frames,
+    size_t repeat,
+    bool nds_jit,
+    char *error,
+    size_t error_len
+);
+
+/**
  * Set the current state for a keyboard key press, if any.
  */
 void supershuckie_frontend_key_press(

@@ -1,7 +1,7 @@
-use alloc::vec::Vec;
-use spin::Lazy;
 use crate::emulator::{EmulatorCore, Input, RunTime, ScreenData, ScreenDataEncoding};
 use alloc::string::String;
+use alloc::vec::Vec;
+use spin::Lazy;
 use supershuckie_replay_recorder::replay_file::{ReplayConsoleType, ReplayHeaderBlake3Hash};
 
 /// An emulator that does nothing.
@@ -17,16 +17,14 @@ static NULL_EMULATOR_SCREEN: Lazy<ScreenData> = Lazy::new(|| {
         pixels: alloc::vec![0xFF000000; width * height],
         width,
         height,
-        encoding: ScreenDataEncoding::A8R8G8B8
+        encoding: ScreenDataEncoding::A8R8G8B8,
     }
 });
 
 #[allow(unused_variables)]
 impl EmulatorCore for NullEmulatorCore {
     fn run(&mut self) -> RunTime {
-        RunTime {
-            frames: 0
-        }
+        RunTime { frames: 0 }
     }
 
     fn run_unlocked(&mut self) -> RunTime {
@@ -41,9 +39,7 @@ impl EmulatorCore for NullEmulatorCore {
         Err("unsupported")
     }
 
-    fn set_speed(&mut self, speed: f64) {
-
-    }
+    fn set_speed(&mut self, speed: f64) {}
 
     fn save_sram(&self) -> Vec<u8> {
         Vec::new()
@@ -61,9 +57,7 @@ impl EmulatorCore for NullEmulatorCore {
         into.clear();
     }
 
-    fn set_input_encoded(&mut self, input: &[u8]) {
-
-    }
+    fn set_input_encoded(&mut self, input: &[u8]) {}
 
     fn get_screens(&self) -> &[ScreenData] {
         core::slice::from_ref(&*NULL_EMULATOR_SCREEN)
@@ -73,9 +67,7 @@ impl EmulatorCore for NullEmulatorCore {
         screens.fill(NULL_EMULATOR_SCREEN.clone())
     }
 
-    fn hard_reset(&mut self) {
-        
-    }
+    fn hard_reset(&mut self) {}
 
     fn replay_console_type(&self) -> Option<ReplayConsoleType> {
         None

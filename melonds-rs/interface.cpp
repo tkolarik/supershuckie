@@ -23,6 +23,8 @@ extern "C" MelonDSCoreHolder *melonds_rs_core_new(
     std::size_t sram_size,
     bool jit
 ) {
+    std::fprintf(stderr, "melonds_rs_core_new: begin\n");
+    std::fflush(stderr);
     NDSCart::NDSCartArgs cartargs;
 
     auto file_data = std::make_unique<u8[]>(rom_size);
@@ -36,26 +38,44 @@ extern "C" MelonDSCoreHolder *melonds_rs_core_new(
     }
 
     holder->nds = std::make_unique<NDS>(std::move(nds_args));
+    std::fprintf(stderr, "melonds_rs_core_new: nds allocated\n");
+    std::fflush(stderr);
 
     static_cast<SoftRenderer &>(holder->nds->GetRenderer3D()).SetThreaded(true, holder->nds->GPU);
+    std::fprintf(stderr, "melonds_rs_core_new: renderer threaded\n");
+    std::fflush(stderr);
     auto cart = NDSCart::ParseROM(std::move(file_data), rom_size, holder, std::move(cartargs));
     if(!cart) {
         delete holder;
         return nullptr;
     }
+    std::fprintf(stderr, "melonds_rs_core_new: rom parsed\n");
+    std::fflush(stderr);
 
     holder->nds->SetNDSCart(std::move(cart));
+    std::fprintf(stderr, "melonds_rs_core_new: cart set\n");
+    std::fflush(stderr);
 
     if(sram_size > 0) {
         holder->nds->SetNDSSave(sram, sram_size);
     }
+    std::fprintf(stderr, "melonds_rs_core_new: save set\n");
+    std::fflush(stderr);
 
     holder->nds->SetARM7BIOS(bios_arm7_bin);
     holder->nds->SetARM9BIOS(bios_arm9_bin);
     holder->nds->LoadBIOS();
+    std::fprintf(stderr, "melonds_rs_core_new: bios loaded\n");
+    std::fflush(stderr);
     holder->nds->SetupDirectBoot("nds.rom");
+    std::fprintf(stderr, "melonds_rs_core_new: direct boot set up\n");
+    std::fflush(stderr);
     holder->nds->Start();
+    std::fprintf(stderr, "melonds_rs_core_new: started\n");
+    std::fflush(stderr);
     holder->nds->SPU.SetOutputSampleRate(holder->audio_sample_rate);
+    std::fprintf(stderr, "melonds_rs_core_new: sample rate set\n");
+    std::fflush(stderr);
 
     return holder;
 }

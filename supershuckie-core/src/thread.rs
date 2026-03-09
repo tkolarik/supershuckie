@@ -1,5 +1,5 @@
 use crate::emulator::{EmulatorCore, Input, PartialReplayRecordMetadata, ScreenData};
-use crate::{std_timestamp_provider, ReplayPlayerAttachError, Speed};
+use crate::{ReplayPlayerAttachError, Speed, std_timestamp_provider};
 use crate::{SuperShuckieCore, SuperShuckieRapidFire};
 use spin::RwLock;
 use std::borrow::ToOwned;
@@ -9,7 +9,7 @@ use std::format;
 use std::fs::File;
 use std::string::String;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, TryLockError, Weak};
 use std::time::Duration;
 use std::vec::Vec;
@@ -48,7 +48,7 @@ pub struct ThreadedSuperShuckieCore {
 pub struct ElapsedTimeStats {
     pub milliseconds: u32,
     pub frames: u32,
-    pub speed: Speed
+    pub speed: Speed,
 }
 
 struct AudioBuffer {
@@ -83,11 +83,16 @@ impl AudioBuffer {
 
         if samples.len() >= self.max_samples {
             self.data.clear();
-            self.data.extend(samples[samples.len() - self.max_samples..].iter().copied());
+            self.data
+                .extend(samples[samples.len() - self.max_samples..].iter().copied());
             return;
         }
 
-        let overflow = self.data.len().saturating_add(samples.len()).saturating_sub(self.max_samples);
+        let overflow = self
+            .data
+            .len()
+            .saturating_add(samples.len())
+            .saturating_sub(self.max_samples);
         for _ in 0..overflow {
             self.data.pop_front();
         }
@@ -98,7 +103,10 @@ impl AudioBuffer {
     fn pop_into(&mut self, out: &mut [i16]) -> usize {
         let count = out.len().min(self.data.len()) & !1;
         for slot in out.iter_mut().take(count) {
-            *slot = self.data.pop_front().expect("audio buffer length changed unexpectedly");
+            *slot = self
+                .data
+                .pop_front()
+                .expect("audio buffer length changed unexpectedly");
         }
         count
     }
@@ -135,29 +143,32 @@ impl ThreadedSuperShuckieCore {
             let replay_stalled = replay_stalled.clone();
             let audio_buffer = audio_buffer.clone();
             let audio_sample_rate = audio_sample_rate.clone();
-            let _ = std::thread::Builder::new().name("ThreadedSuperShuckieCore".to_owned()).spawn(move || {
-                ThreadedSuperShuckieCoreThread {
-                    screens,
-                    is_null: emulator_core.is_null(),
-                    screens_queued: emulator_core.get_screens().to_vec(),
-                    screen_ready_for_copy: false,
-                    core: SuperShuckieCore::new(emulator_core, std_timestamp_provider()),
-                    pokeabyte_integration: None,
-                    receiver,
-                    sender_close,
-                    desired_replay_frame,
-                    elapsed_time,
-                    delta_replay_frames,
-                    replay_errors,
-                    replay_counters,
-                    replay_stalled,
-                    playback_frozen: false,
-                    freezes: BTreeMap::new(),
-                    playback_paused,
-                    audio_buffer,
-                    audio_sample_rate,
-                }.run_thread();
-            });
+            let _ = std::thread::Builder::new()
+                .name("ThreadedSuperShuckieCore".to_owned())
+                .spawn(move || {
+                    ThreadedSuperShuckieCoreThread {
+                        screens,
+                        is_null: emulator_core.is_null(),
+                        screens_queued: emulator_core.get_screens().to_vec(),
+                        screen_ready_for_copy: false,
+                        core: SuperShuckieCore::new(emulator_core, std_timestamp_provider()),
+                        pokeabyte_integration: None,
+                        receiver,
+                        sender_close,
+                        desired_replay_frame,
+                        elapsed_time,
+                        delta_replay_frames,
+                        replay_errors,
+                        replay_counters,
+                        replay_stalled,
+                        playback_frozen: false,
+                        freezes: BTreeMap::new(),
+                        playback_paused,
+                        audio_buffer,
+                        audio_sample_rate,
+                    }
+                    .run_thread();
+                });
         }
 
         Self {
@@ -212,11 +223,12 @@ impl ThreadedSuperShuckieCore {
     /// NOTE: This is blocking.
     pub fn start(&self) {
         if !self.playback_paused.load(Ordering::Relaxed) {
-            return
+            return;
         }
 
         let (sender, receiver) = channel();
-        self.sender.send(ThreadCommand::Start(sender))
+        self.sender
+            .send(ThreadCommand::Start(sender))
             .expect("Start - the core thread has crashed");
         let _ = receiver.recv();
     }
@@ -226,11 +238,12 @@ impl ThreadedSuperShuckieCore {
     /// NOTE: This is blocking.
     pub fn pause(&self) {
         if self.playback_paused.load(Ordering::Relaxed) {
-            return
+            return;
         }
 
         let (sender, receiver) = channel();
-        self.sender.send(ThreadCommand::Pause(sender))
+        self.sender
+            .send(ThreadCommand::Pause(sender))
             .expect("Pause - the core thread has crashed");
         let _ = receiver.recv();
     }
@@ -238,14 +251,16 @@ impl ThreadedSuperShuckieCore {
     /// Block until this command is reached.
     pub fn rendezvous(&self) {
         let (sender, receiver) = channel();
-        self.sender.send(ThreadCommand::Rendezvous(sender))
+        self.sender
+            .send(ThreadCommand::Rendezvous(sender))
             .expect("Pause - the core thread has crashed");
         let _ = receiver.recv();
     }
 
     /// Pause running temporarily.
     pub fn set_playback_frozen(&self, paused: bool) {
-        self.sender.send(ThreadCommand::SetPlaybackFrozen(paused))
+        self.sender
+            .send(ThreadCommand::SetPlaybackFrozen(paused))
             .expect("SetPlaybackFrozen - the core thread has crashed");
     }
 
@@ -253,15 +268,20 @@ impl ThreadedSuperShuckieCore {
     pub fn set_pokeabyte_enabled(&self, enabled: bool) -> Result<(), String> {
         let (sender, receiver) = channel();
 
-        self.sender.send(ThreadCommand::SetPokeAByteEnabled(enabled, sender))
+        self.sender
+            .send(ThreadCommand::SetPokeAByteEnabled(enabled, sender))
             .expect("SetPokeAByteEnabled - the core thread has crashed");
 
         receiver.recv().ok().unwrap_or(Ok(()))
     }
 
     /// Stop recording replay.
-    pub fn start_recording_replay(&self, metadata: PartialReplayRecordMetadata<std::io::BufWriter<File>, std::io::BufWriter<File>>) {
-        self.sender.send(ThreadCommand::StartRecordingReplay(metadata))
+    pub fn start_recording_replay(
+        &self,
+        metadata: PartialReplayRecordMetadata<std::io::BufWriter<File>, std::io::BufWriter<File>>,
+    ) {
+        self.sender
+            .send(ThreadCommand::StartRecordingReplay(metadata))
             .expect("StopRecordingReplay - the core thread has crashed");
     }
 
@@ -269,7 +289,8 @@ impl ThreadedSuperShuckieCore {
     pub fn stop_recording_replay(&self) -> bool {
         let (sender, receiver) = channel();
 
-        self.sender.send(ThreadCommand::StopRecordingReplay(sender))
+        self.sender
+            .send(ThreadCommand::StopRecordingReplay(sender))
             .expect("StopRecordingReplay - the core thread has crashed");
 
         receiver.recv().ok().unwrap_or(false)
@@ -277,31 +298,36 @@ impl ThreadedSuperShuckieCore {
 
     /// Enqueue an input.
     pub fn enqueue_input(&self, input: Input) {
-        self.sender.send(ThreadCommand::EnqueueInput(input))
+        self.sender
+            .send(ThreadCommand::EnqueueInput(input))
             .expect("EnqueueInput - the core thread has crashed");
     }
 
     /// Set the speed.
     pub fn set_speed(&self, speed: Speed) {
-        self.sender.send(ThreadCommand::SetSpeed(speed))
+        self.sender
+            .send(ThreadCommand::SetSpeed(speed))
             .expect("SetSpeed - the core thread has crashed");
     }
 
     /// Set the speed.
     pub fn hard_reset(&self) {
-        self.sender.send(ThreadCommand::HardReset)
+        self.sender
+            .send(ThreadCommand::HardReset)
             .expect("HardReset - the core thread has crashed");
     }
 
     /// Set the rapid fire input.
     pub fn set_rapid_fire_input(&self, input: Option<SuperShuckieRapidFire>) {
-        self.sender.send(ThreadCommand::SetRapidFireInput(input))
+        self.sender
+            .send(ThreadCommand::SetRapidFireInput(input))
             .expect("SetRapidFireInput - the core thread has crashed");
     }
 
     /// Set the toggle input.
     pub fn set_toggled_input(&self, input: Option<Input>) {
-        self.sender.send(ThreadCommand::SetToggledInput(input))
+        self.sender
+            .send(ThreadCommand::SetToggledInput(input))
             .expect("SetToggledInput - the core thread has crashed");
     }
 
@@ -312,14 +338,16 @@ impl ThreadedSuperShuckieCore {
     /// NOTE: This is blocking.
     pub fn create_save_state(&self) -> Option<Vec<u8>> {
         let (sender, receiver) = channel();
-        self.sender.send(ThreadCommand::CreateSaveState(sender))
+        self.sender
+            .send(ThreadCommand::CreateSaveState(sender))
             .expect("CreateSaveState - the core thread has crashed");
         receiver.recv().ok()
     }
 
     /// Load a save state.
     pub fn load_save_state(&self, state: Vec<u8>) {
-        self.sender.send(ThreadCommand::LoadSaveState(state))
+        self.sender
+            .send(ThreadCommand::LoadSaveState(state))
             .expect("LoadSaveState - the core thread has crashed");
     }
 
@@ -330,7 +358,8 @@ impl ThreadedSuperShuckieCore {
     /// NOTE: This is blocking.
     pub fn get_sram(&self) -> Option<Vec<u8>> {
         let (sender, receiver) = channel();
-        self.sender.send(ThreadCommand::SaveSRAM(sender))
+        self.sender
+            .send(ThreadCommand::SaveSRAM(sender))
             .expect("SaveSRAM - the core thread has crashed");
         receiver.recv().ok()
     }
@@ -354,7 +383,11 @@ impl ThreadedSuperShuckieCore {
     }
 
     /// Load the replay.
-    pub fn attach_replay_player(&mut self, mut player: ReplayFilePlayer, allow_mismatch: bool) -> Result<(), ReplayPlayerAttachError> {
+    pub fn attach_replay_player(
+        &mut self,
+        mut player: ReplayFilePlayer,
+        allow_mismatch: bool,
+    ) -> Result<(), ReplayPlayerAttachError> {
         player.enable_threading();
 
         let total_milliseconds = player.get_total_milliseconds();
@@ -362,11 +395,13 @@ impl ThreadedSuperShuckieCore {
 
         let (sender, receiver) = channel();
 
-        self.sender.send(ThreadCommand::AttachReplayPlayer {
-            player,
-            allow_mismatched: allow_mismatch,
-            errors: sender
-        }).expect("AttachReplayPlayer - the core thread has crashed");
+        self.sender
+            .send(ThreadCommand::AttachReplayPlayer {
+                player,
+                allow_mismatched: allow_mismatch,
+                errors: sender,
+            })
+            .expect("AttachReplayPlayer - the core thread has crashed");
 
         match receiver.recv() {
             Err(_) => {
@@ -374,8 +409,8 @@ impl ThreadedSuperShuckieCore {
                 self.playback_total_milliseconds = total_milliseconds;
                 self.playback = true;
                 Ok(())
-            },
-            Ok(n) => Err(n)
+            }
+            Ok(n) => Err(n),
         }
     }
 
@@ -384,7 +419,8 @@ impl ThreadedSuperShuckieCore {
         self.playback_total_frames = 0;
         self.playback_total_milliseconds = 0.into();
         self.playback = false;
-        self.sender.send(ThreadCommand::DetachReplayPlayer)
+        self.sender
+            .send(ThreadCommand::DetachReplayPlayer)
             .expect("DetachReplayPlayer - the core thread has crashed")
     }
 
@@ -406,13 +442,23 @@ impl ThreadedSuperShuckieCore {
     /// Get any replay recording errors.
     pub fn get_replay_recording_errors(&mut self) -> Vec<ReplayFileWriteError> {
         self.replay_errors.clear_poison();
-        core::mem::take(&mut *self.replay_errors.lock().expect("get_replay_recording_errors fainted due to poison"))
+        core::mem::take(
+            &mut *self
+                .replay_errors
+                .lock()
+                .expect("get_replay_recording_errors fainted due to poison"),
+        )
     }
 
     /// Mark the start of the replay.
-    pub fn mark_start(&mut self, timer_offset: TimestampMillis) -> Result<(UnsignedInteger, TimestampMillis), ()> {
+    pub fn mark_start(
+        &mut self,
+        timer_offset: TimestampMillis,
+    ) -> Result<(UnsignedInteger, TimestampMillis), ()> {
         let (sender, receiver) = channel();
-        let _ = self.sender.send(ThreadCommand::MarkReplayStart(sender, timer_offset));
+        let _ = self
+            .sender
+            .send(ThreadCommand::MarkReplayStart(sender, timer_offset));
         receiver.recv().map_err(|_| ())
     }
 
@@ -426,25 +472,34 @@ impl ThreadedSuperShuckieCore {
     /// Get the counters.
     #[inline]
     pub fn get_replay_counters(&self) -> BTreeMap<String, SignedInteger> {
-        self.replay_counters.lock().expect("couldn't get replay counters (thread crash?)").clone()
+        self.replay_counters
+            .lock()
+            .expect("couldn't get replay counters (thread crash?)")
+            .clone()
     }
 
     /// Add an amount to a counter.
     #[inline]
     pub fn change_replay_counter(&mut self, name: String, delta: SignedInteger) {
-        let _ = self.sender.send(ThreadCommand::ChangeReplayCounter { name, delta });
+        let _ = self
+            .sender
+            .send(ThreadCommand::ChangeReplayCounter { name, delta });
     }
 
     /// Set whether or not speed changes from replays are ignored.
     #[inline]
     pub fn set_ignore_speed_changes_in_replay(&self, ignored: bool) {
-        let _ = self.sender.send(ThreadCommand::IgnoreSpeedChangesInReplay(ignored));
+        let _ = self
+            .sender
+            .send(ThreadCommand::IgnoreSpeedChangesInReplay(ignored));
     }
 
     /// Set whether or not to resync keyframes in replay playback.
     #[inline]
     pub fn set_auto_resync_keyframes_in_replay(&self, resync: bool) {
-        let _ = self.sender.send(ThreadCommand::AutoResyncKeyframesInReplay(resync));
+        let _ = self
+            .sender
+            .send(ThreadCommand::AutoResyncKeyframesInReplay(resync));
     }
 
     /// Transfer the given Poke-A-Byte integration if it is compatible.
@@ -452,7 +507,12 @@ impl ThreadedSuperShuckieCore {
     /// NOTE: This is blocking.
     pub fn transfer_pokeabyte_integration(&self, to: &ThreadedSuperShuckieCore) -> bool {
         let (sender, receiver) = channel();
-        let _ = self.sender.send(ThreadCommand::TransferPokeAByteIntegrationExternal(sender, to.sender.clone()));
+        let _ = self
+            .sender
+            .send(ThreadCommand::TransferPokeAByteIntegrationExternal(
+                sender,
+                to.sender.clone(),
+            ));
         receiver.recv().unwrap_or(false)
     }
 
@@ -483,12 +543,14 @@ enum ThreadCommand {
     Pause(Sender<()>),
     SetPlaybackFrozen(bool),
     SetPokeAByteEnabled(bool, Sender<Result<(), String>>),
-    StartRecordingReplay(PartialReplayRecordMetadata<std::io::BufWriter<File>, std::io::BufWriter<File>>),
+    StartRecordingReplay(
+        PartialReplayRecordMetadata<std::io::BufWriter<File>, std::io::BufWriter<File>>,
+    ),
     StopRecordingReplay(Sender<bool>),
     AttachReplayPlayer {
         player: ReplayFilePlayer,
         allow_mismatched: bool,
-        errors: Sender<ReplayPlayerAttachError>
+        errors: Sender<ReplayPlayerAttachError>,
     },
     DetachReplayPlayer,
     EnqueueInput(Input),
@@ -502,22 +564,32 @@ enum ThreadCommand {
     MarkReplayStart(Sender<(UnsignedInteger, TimestampMillis)>, TimestampMillis),
     MarkReplayEnd(Sender<(UnsignedInteger, TimestampMillis)>),
     Close,
-    ChangeReplayCounter { name: String, delta: SignedInteger },
+    ChangeReplayCounter {
+        name: String,
+        delta: SignedInteger,
+    },
     IgnoreSpeedChangesInReplay(bool),
     AutoResyncKeyframesInReplay(bool),
     TransferPokeAByteIntegrationExternal(Sender<bool>, Sender<ThreadCommand>),
-    TransferPokeAByteIntegrationInternal(Sender<bool>, PokeAByteIntegrationServer, ReplayConsoleType, ReplayHeaderBlake3Hash),
+    TransferPokeAByteIntegrationInternal(
+        Sender<bool>,
+        PokeAByteIntegrationServer,
+        ReplayConsoleType,
+        ReplayHeaderBlake3Hash,
+    ),
     Rendezvous(Sender<()>),
 }
 
-fn extend_counter_map(from: &BTreeMap<String, SignedInteger>, into: &mut BTreeMap<String, SignedInteger>) {
-    into.retain(|k,_| from.contains_key(k));
+fn extend_counter_map(
+    from: &BTreeMap<String, SignedInteger>,
+    into: &mut BTreeMap<String, SignedInteger>,
+) {
+    into.retain(|k, _| from.contains_key(k));
 
     for (k, v) in from {
         if let Some(v2) = into.get_mut(k) {
             *v2 = *v;
-        }
-        else {
+        } else {
             into.insert(k.to_owned(), *v);
         }
     }
@@ -554,11 +626,11 @@ impl ThreadedSuperShuckieCoreThread {
         loop {
             if let Ok(cmd) = self.receiver.try_recv() {
                 if matches!(cmd, ThreadCommand::Close) {
-                    break
+                    break;
                 }
 
                 self.handle_command(cmd);
-                continue
+                continue;
             }
 
             self.handle_replay_recording_errors();
@@ -573,13 +645,11 @@ impl ThreadedSuperShuckieCoreThread {
                     self.core.run();
                     self.pull_audio();
                 }
-            }
-            else if self.core.replay_player.is_none() {
+            } else if self.core.replay_player.is_none() {
                 // unfortunately we can't just block until we're running again because we still need
                 // to handle pokeabyte writes
                 std::thread::sleep(Duration::from_millis(100));
-            }
-            else {
+            } else {
                 // sleep for a reduced time so seeking can still be responsive
                 std::thread::sleep(Duration::from_millis(10));
             }
@@ -628,7 +698,8 @@ impl ThreadedSuperShuckieCoreThread {
     }
 
     fn check_if_replay_stalled(&mut self) {
-        self.replay_stalled.store(self.core.replay_stalled, Ordering::Relaxed);
+        self.replay_stalled
+            .store(self.core.replay_stalled, Ordering::Relaxed);
         if self.core.replay_stalled {
             self.playback_paused.store(true, Ordering::Relaxed);
         }
@@ -639,12 +710,11 @@ impl ThreadedSuperShuckieCoreThread {
         let frame = self.desired_replay_frame.swap(u32::MAX, Ordering::Relaxed);
         if frame != u32::MAX {
             self.core.go_to_replay_frame(frame as UnsignedInteger);
-        }
-        else if delta != 0 {
-            self.core.go_to_replay_frame(self.core.total_frames.saturating_add_signed(delta as i64));
-        }
-        else {
-            return
+        } else if delta != 0 {
+            self.core
+                .go_to_replay_frame(self.core.total_frames.saturating_add_signed(delta as i64));
+        } else {
+            return;
         }
 
         // We aren't really too focused on smooth playback as opposed to updating the buffer now!
@@ -653,16 +723,25 @@ impl ThreadedSuperShuckieCoreThread {
 
     fn update_counters(&mut self) {
         let Some(c) = self.core.get_replay_counters() else {
-            self.replay_counters.lock().expect("can't get replay counters to clear").clear();
+            self.replay_counters
+                .lock()
+                .expect("can't get replay counters to clear")
+                .clear();
             return;
         };
-        extend_counter_map(c, &mut self.replay_counters.lock().expect("can't get replay counters"));
+        extend_counter_map(
+            c,
+            &mut self
+                .replay_counters
+                .lock()
+                .expect("can't get replay counters"),
+        );
     }
 
     /// If the mutex was blocked, we can copy it in when it's no longer blocked.
     fn update_queued_screens(&mut self) {
         if !self.screen_ready_for_copy {
-            return
+            return;
         }
 
         let Some(screen_data) = self.screens.upgrade() else {
@@ -672,7 +751,7 @@ impl ThreadedSuperShuckieCoreThread {
         let mut out_screens = match screen_data.try_lock() {
             Ok(n) => n,
             Err(TryLockError::WouldBlock) => return,
-            Err(e) => panic!("update_queued_screens Can't get screens mutex: {e}")
+            Err(e) => panic!("update_queued_screens Can't get screens mutex: {e}"),
         };
 
         self.screen_ready_for_copy = false;
@@ -687,7 +766,7 @@ impl ThreadedSuperShuckieCoreThread {
         *self.elapsed_time.write() = ElapsedTimeStats {
             milliseconds: self.core.get_recording_milliseconds().0 as u32,
             frames: self.core.total_frames as u32,
-            speed: self.core.game_speed
+            speed: self.core.game_speed,
         };
     }
 
@@ -698,7 +777,7 @@ impl ThreadedSuperShuckieCoreThread {
     /// Attempt to copy the screen data, or store it for later.
     fn refresh_screen_data(&mut self) {
         if self.is_running() && self.core.mid_frame {
-            return
+            return;
         }
 
         let Some(screen_data) = self.screens.upgrade() else {
@@ -712,15 +791,17 @@ impl ThreadedSuperShuckieCoreThread {
                 self.screen_ready_for_copy = false;
                 self.update_elapsed_time();
                 &mut *n
-            },
+            }
             Err(TryLockError::WouldBlock) => {
                 self.screen_ready_for_copy = true;
                 &mut self.screens_queued
-            },
-            Err(e) => panic!("refresh_screen_data Can't get screens mutex: {e}")
+            }
+            Err(e) => panic!("refresh_screen_data Can't get screens mutex: {e}"),
         };
 
-        self.core.core.swap_screen_data(out_screens_result.as_mut_slice());
+        self.core
+            .core
+            .swap_screen_data(out_screens_result.as_mut_slice());
     }
 
     fn handle_replay_recording_errors(&mut self) {
@@ -730,12 +811,17 @@ impl ThreadedSuperShuckieCoreThread {
         }
 
         self.core.force_stop_recording_replay();
-        self.replay_errors.lock().expect("could not get replay errors mutex").extend(errors.into_iter());
+        self.replay_errors
+            .lock()
+            .expect("could not get replay errors mutex")
+            .extend(errors.into_iter());
     }
 
     fn force_refresh_screen_data(&mut self) {
         let Some(screen_data) = self.screens.upgrade() else {
-            panic!("force_refresh_screen_data Can't get screen_data: owning thread must have crashed");
+            panic!(
+                "force_refresh_screen_data Can't get screen_data: owning thread must have crashed"
+            );
         };
 
         let mut out_screens = screen_data
@@ -745,15 +831,23 @@ impl ThreadedSuperShuckieCoreThread {
         self.update_elapsed_time();
         self.screen_ready_for_copy = false;
 
-        for (screen_from, screen_to) in self.core.core.get_screens().iter().zip(out_screens.iter_mut()) {
-            screen_to.pixels.copy_from_slice(screen_from.pixels.as_slice());
+        for (screen_from, screen_to) in self
+            .core
+            .core
+            .get_screens()
+            .iter()
+            .zip(out_screens.iter_mut())
+        {
+            screen_to
+                .pixels
+                .copy_from_slice(screen_from.pixels.as_slice());
         }
     }
 
     /// Update RAM read/writes
     fn handle_pokeabyte_integration(&mut self) {
         let Some(integration) = self.pokeabyte_integration.as_ref() else {
-            return
+            return;
         };
 
         let mut session_lock = integration.get_session();
@@ -765,14 +859,14 @@ impl ThreadedSuperShuckieCoreThread {
             match write {
                 PokeAByteEmulatorCommand::Write { address, data } => {
                     self.core.enqueue_write(address as u32, data);
-                },
+                }
                 PokeAByteEmulatorCommand::Freeze { address, data } => {
                     self.core.enqueue_write(address as u32, data.clone());
                     self.freezes.insert(address, data);
-                },
+                }
                 PokeAByteEmulatorCommand::Unfreeze { address } => {
                     self.freezes.remove(&address);
-                },
+                }
                 PokeAByteEmulatorCommand::Reset => {
                     self.freezes.clear();
                 }
@@ -793,14 +887,20 @@ impl ThreadedSuperShuckieCoreThread {
         }
 
         // handle frame skipping unless we're paused (or we haven't set up yet)
-        if !session.is_first_frame() && is_running && let Some(skipping) = session.config.frame_skip && self.core.total_frames % ((skipping as u64) + 1) != 0 {
-            return
+        if !session.is_first_frame()
+            && is_running
+            && let Some(skipping) = session.config.frame_skip
+            && self.core.total_frames % ((skipping as u64) + 1) != 0
+        {
+            return;
         }
 
         // SAFETY: "Only one way to find out"
         let ram = unsafe { session.shared_memory.get_memory_mut() };
         for read in &session.config.blocks {
-            let into = ram.get_mut(read.range.clone()).expect("read range was wrong (this should have been checked!)");
+            let into = ram
+                .get_mut(read.range.clone())
+                .expect("read range was wrong (this should have been checked!)");
             let _ = self.core.get_core().read_ram(read.game_address, into); // TODO: handle this?
         }
 
@@ -828,16 +928,15 @@ impl ThreadedSuperShuckieCoreThread {
                 if !enabled && self.pokeabyte_integration.is_some() {
                     self.pokeabyte_integration = None;
                     let _ = err.send(Ok(()));
-                }
-                else if enabled {
+                } else if enabled {
                     let integration = match PokeAByteIntegrationServer::begin_listen() {
                         Ok(n) => {
                             let _ = err.send(Ok(()));
                             n
-                        },
+                        }
                         Err(e) => {
                             let _ = err.send(Err(format!("{e:?}")));
-                            return
+                            return;
                         }
                     };
                     self.pokeabyte_integration = Some(integration)
@@ -846,10 +945,15 @@ impl ThreadedSuperShuckieCoreThread {
                 }
             }
             ThreadCommand::StartRecordingReplay(metadata) => {
-                self.replay_errors.lock().expect("start recording replay failed to get replay errors").clear();
+                self.replay_errors
+                    .lock()
+                    .expect("start recording replay failed to get replay errors")
+                    .clear();
 
                 // FIXME: error if this fails
-                self.core.start_recording_replay(metadata).expect("FAILED TO START RECORDING REPLAY OH NO");
+                self.core
+                    .start_recording_replay(metadata)
+                    .expect("FAILED TO START RECORDING REPLAY OH NO");
                 if !self.is_running() {
                     self.core.pause_timer();
                 }
@@ -887,8 +991,12 @@ impl ThreadedSuperShuckieCoreThread {
             }
             ThreadCommand::Close => {
                 unreachable!("handle_command(ThreadCommand::Close) should not happen")
-            },
-            ThreadCommand::AttachReplayPlayer { player, allow_mismatched, errors } => {
+            }
+            ThreadCommand::AttachReplayPlayer {
+                player,
+                allow_mismatched,
+                errors,
+            } => {
                 if let Err(e) = self.core.attach_replay_player(player, allow_mismatched) {
                     let _ = errors.send(e);
                 }
@@ -917,7 +1025,7 @@ impl ThreadedSuperShuckieCoreThread {
             }
             ThreadCommand::AutoResyncKeyframesInReplay(resync) => {
                 self.core.set_auto_resync_keyframes_in_replays(resync)
-            },
+            }
             ThreadCommand::TransferPokeAByteIntegrationExternal(sender, core_sender) => {
                 let Some(server) = self.pokeabyte_integration.take() else {
                     let _ = sender.send(false);
@@ -928,16 +1036,28 @@ impl ThreadedSuperShuckieCoreThread {
                     return;
                 };
                 let rom_checksum = *self.core.core.rom_checksum();
-                let _ = core_sender.send(ThreadCommand::TransferPokeAByteIntegrationInternal(sender, server, replay_console_type, rom_checksum));
-            },
-            ThreadCommand::TransferPokeAByteIntegrationInternal(sender, server, replay_console_type, rom_checksum) => {
-                if self.core.core.rom_checksum() != &rom_checksum || self.core.core.replay_console_type() != Some(replay_console_type) {
+                let _ = core_sender.send(ThreadCommand::TransferPokeAByteIntegrationInternal(
+                    sender,
+                    server,
+                    replay_console_type,
+                    rom_checksum,
+                ));
+            }
+            ThreadCommand::TransferPokeAByteIntegrationInternal(
+                sender,
+                server,
+                replay_console_type,
+                rom_checksum,
+            ) => {
+                if self.core.core.rom_checksum() != &rom_checksum
+                    || self.core.core.replay_console_type() != Some(replay_console_type)
+                {
                     let _ = sender.send(false);
                     return;
                 }
                 self.pokeabyte_integration = Some(server);
                 let _ = sender.send(true);
-            },
+            }
             ThreadCommand::Rendezvous(sender) => {
                 let _ = sender.send(());
             }

@@ -1,5 +1,5 @@
 use crate::util::UTF8CString;
-use crate::{SuperShuckieEmulatorType, SETTINGS_FILE};
+use crate::{SETTINGS_FILE, SuperShuckieEmulatorType};
 use num_enum::TryFromPrimitive;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -8,12 +8,15 @@ use std::fs;
 use std::fs::File;
 use std::hint::unreachable_unchecked;
 use std::io::{Read, Seek, SeekFrom};
-use std::num::{NonZeroIsize, NonZeroU32, NonZeroU64, NonZeroU8, NonZeroUsize};
+use std::num::{NonZeroIsize, NonZeroU8, NonZeroU32, NonZeroU64, NonZeroUsize};
 use std::path::Path;
 use supershuckie_core::emulator::Input;
 use supershuckie_replay_recorder::replay_file::record::ReplayFileRecorderSettings;
 
-pub(crate) fn try_to_init_data_dir_and_get_settings(data_dir: &Path, config_dir: &Path) -> Result<Settings, String> {
+pub(crate) fn try_to_init_data_dir_and_get_settings(
+    data_dir: &Path,
+    config_dir: &Path,
+) -> Result<Settings, String> {
     if !data_dir.exists() {
         fs::create_dir(&data_dir).map_err(|e| format!("Failed to create the data_dir: {e}"))?;
     }
@@ -29,16 +32,21 @@ pub(crate) fn try_to_init_data_dir_and_get_settings(data_dir: &Path, config_dir:
         .open(settings_json)
         .map_err(|e| format!("Failed to open the config file for write access: {e}"))?;
 
-    settings_file.seek(SeekFrom::Start(0)).map_err(|e| format!("Failed to seek the config file: {e}"))?;
+    settings_file
+        .seek(SeekFrom::Start(0))
+        .map_err(|e| format!("Failed to seek the config file: {e}"))?;
 
     let mut settings_str = String::new();
-    settings_file.read_to_string(&mut settings_str).map_err(|e| format!("Failed to read the config file: {e}"))?;
+    settings_file
+        .read_to_string(&mut settings_str)
+        .map_err(|e| format!("Failed to read the config file: {e}"))?;
 
     if settings_str.trim().is_empty() {
         settings_str = "{}".to_owned();
     }
 
-    let settings: Settings = serde_json::from_str::<Settings>(&settings_str).map_err(|e| format!("Failed to parse the config file: {e}"))?;
+    let settings: Settings = serde_json::from_str::<Settings>(&settings_str)
+        .map_err(|e| format!("Failed to parse the config file: {e}"))?;
     Ok(settings)
 }
 
@@ -55,7 +63,7 @@ pub struct Settings {
 
     #[serde(default = "GameBoySettings::default")]
     pub game_boy_settings: GameBoySettings,
-    
+
     #[serde(default = "GameBoyAdvanceSettings::default")]
     pub game_boy_advance_settings: GameBoyAdvanceSettings,
 
@@ -74,7 +82,7 @@ pub struct Settings {
 
     #[serde(default = "BTreeMap::default")]
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub custom: BTreeMap<String, UTF8CString>
+    pub custom: BTreeMap<String, UTF8CString>,
 }
 
 impl Settings {
@@ -82,21 +90,23 @@ impl Settings {
         if !self.rom_config.contains_key(rom) {
             self.rom_config.insert(rom.to_owned(), ROMConfig::default());
         }
-        self.rom_config.get_mut(rom).expect("we just added the rom??")
+        self.rom_config
+            .get_mut(rom)
+            .expect("we just added the rom??")
     }
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct RecentROMs {
     pub max_recent_roms: NonZeroIsize,
-    pub recent_roms: Vec<UTF8CString>
+    pub recent_roms: Vec<UTF8CString>,
 }
 
 impl Default for RecentROMs {
     fn default() -> Self {
         Self {
             max_recent_roms: unsafe { NonZeroIsize::new_unchecked(20) },
-            recent_roms: Vec::new()
+            recent_roms: Vec::new(),
         }
     }
 }
@@ -150,18 +160,24 @@ impl Default for ReplaySettings {
             ignore_speed_changes_in_replays: Self::IGNORE_SPEED_CHANGES_IN_REPLAYS(),
             auto_resync_keyframes_in_replays: Self::AUTO_RESYNC_KEYFRAMES_IN_REPLAYS(),
             disable_save_states_when_recording: Self::DISABLE_SAVE_STATES_WHEN_RECORDING(),
-            disable_speed_changes_when_recording: Self::DISABLE_SPEED_CHANGES_WHEN_RECORDING()
+            disable_speed_changes_when_recording: Self::DISABLE_SPEED_CHANGES_WHEN_RECORDING(),
         }
     }
 }
 
 impl ReplaySettings {
-    const MAX_RECORDING_BLOB_SIZE_MB: fn() -> NonZeroU32 = || unsafe { NonZeroU32::new_unchecked(
-        (ReplayFileRecorderSettings::default().minimum_uncompressed_bytes_per_blob / 1024 / 1024) as u32
-    ) };
+    const MAX_RECORDING_BLOB_SIZE_MB: fn() -> NonZeroU32 = || unsafe {
+        NonZeroU32::new_unchecked(
+            (ReplayFileRecorderSettings::default().minimum_uncompressed_bytes_per_blob
+                / 1024
+                / 1024) as u32,
+        )
+    };
     const AUTO_DECOMPRESS_REPLAYS_UPFRONT: fn() -> bool = || false;
-    const DEFAULT_MAX_ZSTD_COMPRESSION_LEVEL: fn() -> i32 = || ReplayFileRecorderSettings::default().compression_level;
-    const DEFAULT_FRAMES_PER_KEYFRAME: fn() -> NonZeroU64 = || unsafe { NonZeroU64::new_unchecked(120) };
+    const DEFAULT_MAX_ZSTD_COMPRESSION_LEVEL: fn() -> i32 =
+        || ReplayFileRecorderSettings::default().compression_level;
+    const DEFAULT_FRAMES_PER_KEYFRAME: fn() -> NonZeroU64 =
+        || unsafe { NonZeroU64::new_unchecked(120) };
     const AUTO_STOP_PLAYBACK_ON_INPUT: fn() -> bool = || false;
     const AUTO_UNPAUSE_ON_INPUT: fn() -> bool = || false;
     const AUTO_PAUSE_ON_RECORD: fn() -> bool = || false;
@@ -173,27 +189,25 @@ impl ReplaySettings {
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct ROMConfig {
-    pub save_name: UTF8CString
+    pub save_name: UTF8CString,
 }
 
 impl Default for ROMConfig {
     fn default() -> Self {
         Self {
-            save_name: "default".into()
+            save_name: "default".into(),
         }
     }
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct SimpleEnabledByDefaultSettings {
-    pub enabled: bool
+    pub enabled: bool,
 }
 
 impl Default for SimpleEnabledByDefaultSettings {
     fn default() -> Self {
-        Self {
-            enabled: true
-        }
+        Self { enabled: true }
     }
 }
 
@@ -206,13 +220,14 @@ pub struct EmulationSettings {
     pub turbo_speed_multiplier: f64,
 
     #[serde(default = "EmulationSettings::DEFAULT_MAX_SAVE_STATE_HISTORY")]
-    pub max_save_state_history: NonZeroUsize
+    pub max_save_state_history: NonZeroUsize,
 }
 
 impl EmulationSettings {
     const DEFAULT_BASE_SPEED_MULTIPLIER: fn() -> f64 = || 1.0;
     const DEFAULT_TURBO_SPEED_MULTIPLIER: fn() -> f64 = || 2.0;
-    const DEFAULT_MAX_SAVE_STATE_HISTORY: fn() -> NonZeroUsize = || unsafe { NonZeroUsize::new_unchecked(100) };
+    const DEFAULT_MAX_SAVE_STATE_HISTORY: fn() -> NonZeroUsize =
+        || unsafe { NonZeroUsize::new_unchecked(100) };
 }
 
 impl Default for EmulationSettings {
@@ -220,7 +235,7 @@ impl Default for EmulationSettings {
         Self {
             base_speed_multiplier: EmulationSettings::DEFAULT_BASE_SPEED_MULTIPLIER(),
             turbo_speed_multiplier: EmulationSettings::DEFAULT_TURBO_SPEED_MULTIPLIER(),
-            max_save_state_history: EmulationSettings::DEFAULT_MAX_SAVE_STATE_HISTORY()
+            max_save_state_history: EmulationSettings::DEFAULT_MAX_SAVE_STATE_HISTORY(),
         }
     }
 }
@@ -237,7 +252,7 @@ pub struct GameBoySettings {
     pub video_scale: NonZeroU8,
 
     #[serde(default = "Controls::default")]
-    pub controls: Controls
+    pub controls: Controls,
 }
 
 impl GameBoySettings {
@@ -250,7 +265,7 @@ impl Default for GameBoySettings {
             gbc_mode: GameBoyMode::default(),
             sgb: false,
             video_scale: Self::DEFAULT_VIDEO_SCALE(),
-            controls: Controls::default()
+            controls: Controls::default(),
         }
     }
 }
@@ -261,7 +276,7 @@ pub struct GameBoyAdvanceSettings {
     pub video_scale: NonZeroU8,
 
     #[serde(default = "Controls::default")]
-    pub controls: Controls
+    pub controls: Controls,
 }
 
 impl GameBoyAdvanceSettings {
@@ -272,7 +287,7 @@ impl Default for GameBoyAdvanceSettings {
     fn default() -> Self {
         Self {
             video_scale: Self::DEFAULT_VIDEO_SCALE(),
-            controls: Controls::default()
+            controls: Controls::default(),
         }
     }
 }
@@ -289,7 +304,7 @@ pub struct NintendoDSSettings {
     pub video_scale: NonZeroU8,
 
     #[serde(default = "Controls::default")]
-    pub controls: Controls
+    pub controls: Controls,
 }
 
 impl NintendoDSSettings {
@@ -302,7 +317,7 @@ impl Default for NintendoDSSettings {
             date: NintendoDSDate::default(),
             jit: false,
             video_scale: Self::DEFAULT_VIDEO_SCALE(),
-            controls: Controls::default()
+            controls: Controls::default(),
         }
     }
 }
@@ -315,7 +330,7 @@ pub struct NintendoDSDate {
     pub day: u8,
     pub hour: u8,
     pub minute: u8,
-    pub second: u8
+    pub second: u8,
 }
 
 impl NintendoDSDate {
@@ -332,8 +347,8 @@ impl NintendoDSDate {
 
         let max_days_per_month = |month: u8| match month {
             2 => 29,
-            4|6|9|11 => 30,
-            _ => 31
+            4 | 6 | 9 | 11 => 30,
+            _ => 31,
         };
 
         cleaned.day = cleaned.day.min(max_days_per_month(cleaned.month));
@@ -341,7 +356,10 @@ impl NintendoDSDate {
         // handle leap years
         //
         // (the % 100/400 is technically redundant since the range is 2000-2099, and 2000 was a leap year; idc)
-        if cleaned.month == 2 && cleaned.year % 4 == 0 && (cleaned.year % 100 != 0 || cleaned.year % 400 == 0) {
+        if cleaned.month == 2
+            && cleaned.year % 4 == 0
+            && (cleaned.year % 100 != 0 || cleaned.year % 400 == 0)
+        {
             cleaned.day = cleaned.day.min(28);
         }
 
@@ -363,7 +381,7 @@ pub enum GameBoyMode {
 
     /// Run all Game Boy games in Game Boy mode, even incompatible Game Boy Color games
     #[serde(rename = "GBC-never")]
-    AlwaysGB = 2
+    AlwaysGB = 2,
 }
 
 pub type ControlMap = BTreeMap<i32, ControlSetting>;
@@ -374,14 +392,14 @@ pub struct Controls {
     pub keyboard_controls: ControlMap,
 
     #[serde(default = "BTreeMap::default")]
-    pub controller_controls: BTreeMap<String, ControllerSettings>
+    pub controller_controls: BTreeMap<String, ControllerSettings>,
 }
 
 impl Controls {
     pub(crate) const fn new() -> Self {
         Self {
             keyboard_controls: ControlMap::new(),
-            controller_controls: BTreeMap::new()
+            controller_controls: BTreeMap::new(),
         }
     }
 }
@@ -406,7 +424,7 @@ pub struct ControlSetting {
     pub control: Control,
     #[serde(default = "ControlModifier::default")]
     #[serde(skip_serializing_if = "ControlModifier::is_default")]
-    pub modifier: ControlModifier
+    pub modifier: ControlModifier,
 }
 
 // FIXME: Determine if we need this. If not, get rid of it!
@@ -434,7 +452,7 @@ pub enum ControlModifier {
     #[default]
     Normal,
     Rapid,
-    Toggle
+    Toggle,
 }
 
 impl ControlModifier {
@@ -456,10 +474,9 @@ impl ControlModifier {
         match self {
             ControlModifier::Normal => c"Normal",
             ControlModifier::Rapid => c"Rapid Fire",
-            ControlModifier::Toggle => c"Toggle"
+            ControlModifier::Toggle => c"Toggle",
         }
     }
-
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Serialize, Deserialize, TryFromPrimitive)]
@@ -483,7 +500,7 @@ pub enum Control {
 
     Turbo,
     Reset,
-    Pause
+    Pause,
 }
 impl Control {
     pub const fn is_button(self) -> bool {
@@ -502,7 +519,7 @@ impl Control {
             Control::Y => true,
             Control::Turbo => false,
             Control::Reset => false,
-            Control::Pause => false
+            Control::Pause => false,
         }
     }
 
@@ -572,15 +589,23 @@ impl Control {
             Control::Y => c"Y",
             Control::Turbo => c"Turbo",
             Control::Reset => c"Reset console",
-            Control::Pause => c"Pause"
+            Control::Pause => c"Pause",
         }
     }
 
-    pub const fn is_available_for_emulator_type(self, emulator_type: SuperShuckieEmulatorType) -> bool {
+    pub const fn is_available_for_emulator_type(
+        self,
+        emulator_type: SuperShuckieEmulatorType,
+    ) -> bool {
         match self {
-            Control::L | Control::R => matches!(emulator_type, SuperShuckieEmulatorType::NintendoDS | SuperShuckieEmulatorType::GameBoyAdvance),
-            Control::X | Control::Y => matches!(emulator_type, SuperShuckieEmulatorType::NintendoDS),
-            _ => true
+            Control::L | Control::R => matches!(
+                emulator_type,
+                SuperShuckieEmulatorType::NintendoDS | SuperShuckieEmulatorType::GameBoyAdvance
+            ),
+            Control::X | Control::Y => {
+                matches!(emulator_type, SuperShuckieEmulatorType::NintendoDS)
+            }
+            _ => true,
         }
     }
 }

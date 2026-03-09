@@ -1,29 +1,40 @@
-pub mod util;
+pub mod benchmark;
 pub mod settings;
+pub mod util;
 
+use crate::settings::*;
+use crate::util::UTF8CString;
+use num_enum::TryFromPrimitive;
 use std::cell::OnceCell;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
-use crate::settings::*;
-use crate::util::UTF8CString;
 use std::ffi::CStr;
 use std::fmt::Formatter;
 use std::fs::File;
 use std::hint::unreachable_unchecked;
-use std::io::Write;
-use std::num::{NonZeroU64, NonZeroU8};
-use std::path::{absolute, Path, PathBuf};
-use std::sync::Arc;
 use std::io::BufWriter;
+use std::io::Write;
+use std::num::{NonZeroU8, NonZeroU64};
+use std::path::{Path, PathBuf, absolute};
+use std::sync::Arc;
 use std::time::Duration;
-use num_enum::TryFromPrimitive;
-use supershuckie_core::emulator::{EmulatorCore, GameBoyColor, Input, Model, PartialReplayRecordMetadata, ScreenData, NullEmulatorCore, NintendoDS, GameBoyAdvance};
-use supershuckie_core::{std_timestamp_provider, ElapsedTimeStats, ReplayPlayerAttachError, Speed, SuperShuckieRapidFire, ThreadedSuperShuckieCore};
+use supershuckie_core::emulator::{
+    EmulatorCore, GameBoyAdvance, GameBoyColor, Input, Model, NintendoDS, NullEmulatorCore,
+    PartialReplayRecordMetadata, ScreenData,
+};
+use supershuckie_core::{
+    ElapsedTimeStats, ReplayPlayerAttachError, Speed, SuperShuckieRapidFire,
+    ThreadedSuperShuckieCore, std_timestamp_provider,
+};
 use supershuckie_frontend_webserver::{Stats, SuperShuckieServerCommand, SuperShuckieWebserver};
-use supershuckie_replay_recorder::replay_file::{ReplayConsoleType, ReplayHeaderBlake3Hash, ReplayPatchFormat};
-use supershuckie_replay_recorder::{blake3_hash, ByteVec, SignedInteger, TimestampMillis, UnsignedInteger};
 use supershuckie_replay_recorder::replay_file::playback::ReplayFilePlayer;
 use supershuckie_replay_recorder::replay_file::record::ReplayFileRecorderSettings;
+use supershuckie_replay_recorder::replay_file::{
+    ReplayConsoleType, ReplayHeaderBlake3Hash, ReplayPatchFormat,
+};
+use supershuckie_replay_recorder::{
+    ByteVec, SignedInteger, TimestampMillis, UnsignedInteger, blake3_hash,
+};
 
 const SETTINGS_FILE: &str = "settings.json";
 const SAVE_STATE_EXTENSION: &str = "save_state";
@@ -39,7 +50,7 @@ pub enum SuperShuckieEmulatorType {
     GameBoySGB2,
     GameBoyColor,
     GameBoyAdvance,
-    NintendoDS
+    NintendoDS,
 }
 
 impl SuperShuckieEmulatorType {
@@ -61,7 +72,7 @@ impl SuperShuckieEmulatorType {
     pub const fn name(self) -> &'static str {
         match self.name_cstr().to_str() {
             Ok(n) => n,
-            Err(_) => unsafe { unreachable_unchecked() }
+            Err(_) => unsafe { unreachable_unchecked() },
         }
     }
 
@@ -72,7 +83,7 @@ impl SuperShuckieEmulatorType {
             SuperShuckieEmulatorType::GameBoySGB2 => c"Super Game Boy 2",
             SuperShuckieEmulatorType::GameBoyColor => c"Game Boy Color",
             SuperShuckieEmulatorType::GameBoyAdvance => c"Game Boy Advance",
-            SuperShuckieEmulatorType::NintendoDS => c"Nintendo DS"
+            SuperShuckieEmulatorType::NintendoDS => c"Nintendo DS",
         }
     }
 }
@@ -84,12 +95,18 @@ impl core::fmt::Display for SuperShuckieEmulatorType {
     }
 }
 
-
-
 pub enum UserInput {
-    Keyboard { keycode: i32 },
-    Button { controller: ConnectedControllerIndex, button: i32 },
-    Axis { controller: ConnectedControllerIndex, axis: i32 }
+    Keyboard {
+        keycode: i32,
+    },
+    Button {
+        controller: ConnectedControllerIndex,
+        button: i32,
+    },
+    Axis {
+        controller: ConnectedControllerIndex,
+        axis: i32,
+    },
 }
 
 pub struct SuperShuckieFrontend {
@@ -127,18 +144,21 @@ pub struct SuperShuckieFrontend {
 
     last_replay_and_frame: Option<(UTF8CString, u32)>,
 
-    settings: Settings
+    settings: Settings,
 }
 
 impl SuperShuckieFrontend {
-    pub fn new<DATA: AsRef<Path>, CONF: AsRef<Path>>(data: DATA, config_dir: CONF, callbacks: Box<dyn SuperShuckieFrontendCallbacks>) -> Self {
+    pub fn new<DATA: AsRef<Path>, CONF: AsRef<Path>>(
+        data: DATA,
+        config_dir: CONF,
+        callbacks: Box<dyn SuperShuckieFrontendCallbacks>,
+    ) -> Self {
         let data_dir = data.as_ref().to_owned();
 
         // FIXME: Check this
-        let settings = try_to_init_data_dir_and_get_settings(
-            data_dir.as_ref(),
-            config_dir.as_ref(),
-        ).expect("failed to init user_dir");
+        let settings =
+            try_to_init_data_dir_and_get_settings(data_dir.as_ref(), config_dir.as_ref())
+                .expect("failed to init user_dir");
 
         let mut s = Self {
             core: ThreadedSuperShuckieCore::new(Box::new(NullEmulatorCore)),
@@ -164,7 +184,7 @@ impl SuperShuckieFrontend {
             last_read_replay_stats: None,
             bios_override: None,
             last_replay_and_frame: None,
-            current_replay: None
+            current_replay: None,
         };
 
         // This is not tied to the core, so we want to immediately enable this.
@@ -183,13 +203,16 @@ impl SuperShuckieFrontend {
     /// Returns the name of the save state if created.
     pub fn create_save_state(&mut self, name: Option<&str>) -> Result<UTF8CString, UTF8CString> {
         if !self.is_game_running() {
-            return Err("Game not running".into())
+            return Err("Game not running".into());
         }
 
-        let current_rom_name = self.get_current_rom_name().expect("no rom name when game is running in create_save_state");
+        let current_rom_name = self
+            .get_current_rom_name()
+            .expect("no rom name when game is running in create_save_state");
         let save_states_dir = self.get_save_states_dir_for_rom(current_rom_name);
 
-        let (mut file, filename, _) = self.load_file_or_make_generic(&save_states_dir, name, None, SAVE_STATE_EXTENSION)?;
+        let (mut file, filename, _) =
+            self.load_file_or_make_generic(&save_states_dir, name, None, SAVE_STATE_EXTENSION)?;
 
         let state = self.create_save_state_now();
         file.write_all(&state)
@@ -201,7 +224,7 @@ impl SuperShuckieFrontend {
     pub fn connect_controller(&mut self, controller_name: &str) -> ConnectedControllerIndex {
         for i in 0..=ConnectedControllerIndex::MAX {
             if self.connected_controllers.contains_key(&i) {
-                continue
+                continue;
             }
             self.connected_controllers.insert(i, controller_name.into());
             return i;
@@ -224,7 +247,10 @@ impl SuperShuckieFrontend {
 
     /// Get a list of all connected controllers.
     pub fn get_connected_controllers(&self) -> Vec<UTF8CString> {
-        self.connected_controllers.iter().map(|(_,v)| v.to_owned()).collect()
+        self.connected_controllers
+            .iter()
+            .map(|(_, v)| v.to_owned())
+            .collect()
     }
 
     /// Disconnect a controller.
@@ -234,12 +260,16 @@ impl SuperShuckieFrontend {
 
     /// Get the name of the connected controller.
     pub fn name_of_controller(&self, controller: ConnectedControllerIndex) -> Option<&str> {
-        self.connected_controllers.get(&controller).map(|i| i.as_str())
+        self.connected_controllers
+            .get(&controller)
+            .map(|i| i.as_str())
     }
 
     /// Get the name of the connected controller as a C string.
     pub fn name_of_controller_c_str(&self, controller: ConnectedControllerIndex) -> Option<&CStr> {
-        self.connected_controllers.get(&controller).map(|i| i.as_c_str())
+        self.connected_controllers
+            .get(&controller)
+            .map(|i| i.as_c_str())
     }
 
     /// Mark the start of a replay.
@@ -249,8 +279,7 @@ impl SuperShuckieFrontend {
             stats.timer_offset = Some(timer_offset);
             stats.start = Some(n);
             Ok(())
-        }
-        else {
+        } else {
             Err(())
         }
     }
@@ -260,8 +289,7 @@ impl SuperShuckieFrontend {
         if let Ok(n) = self.core.mark_end() {
             self.get_or_create_last_read_replay_stats().end = Some(n);
             Ok(())
-        }
-        else {
+        } else {
             Err(())
         }
     }
@@ -270,7 +298,9 @@ impl SuperShuckieFrontend {
         if self.last_read_replay_stats.is_none() {
             self.last_read_replay_stats = Some(LastReadReplayCropData::default());
         }
-        self.last_read_replay_stats.as_mut().expect("should be created")
+        self.last_read_replay_stats
+            .as_mut()
+            .expect("should be created")
     }
 
     /// Change the given replay counter, adding delta.
@@ -285,24 +315,40 @@ impl SuperShuckieFrontend {
         self.core.get_replay_counters()
     }
 
-    fn load_file_or_make_generic(&mut self, dir: &Path, name: Option<&str>, generic_prefix: Option<&str>, extension: &str) -> Result<(File, String, PathBuf), UTF8CString> {
+    fn load_file_or_make_generic(
+        &mut self,
+        dir: &Path,
+        name: Option<&str>,
+        generic_prefix: Option<&str>,
+        extension: &str,
+    ) -> Result<(File, String, PathBuf), UTF8CString> {
         match name {
             Some(name) => {
                 let filename = format!("{name}.{extension}");
                 let path = dir.join(&filename);
-                Ok((File::create(&path).map_err(|e| format!("Can't open {name} for writing: {e}"))?, filename, path))
-            },
+                Ok((
+                    File::create(&path)
+                        .map_err(|e| format!("Can't open {name} for writing: {e}"))?,
+                    filename,
+                    path,
+                ))
+            }
             None => {
-                let prefix = generic_prefix.unwrap_or(self.get_current_save_name().expect("no save name when game is running in load_file_or_make_generic"));
+                let prefix = generic_prefix.unwrap_or(
+                    self.get_current_save_name()
+                        .expect("no save name when game is running in load_file_or_make_generic"),
+                );
                 let mut i = 0u64;
                 loop {
                     let filename = format!("{prefix}-{i}.{extension}");
                     let path = dir.join(&filename);
                     let Ok(file) = File::create_new(&path) else {
-                        i = i.checked_add(1).ok_or_else(|| UTF8CString::from_str("Maximum number of generics reached."))?;
-                        continue
+                        i = i.checked_add(1).ok_or_else(|| {
+                            UTF8CString::from_str("Maximum number of generics reached.")
+                        })?;
+                        continue;
                     };
-                    return Ok((file, filename, path))
+                    return Ok((file, filename, path));
                 }
             }
         }
@@ -315,12 +361,14 @@ impl SuperShuckieFrontend {
     /// If it does not exist, `Ok(false)` is returned.
     pub fn load_save_state_if_exists(&mut self, name: &str) -> Result<bool, UTF8CString> {
         if !self.is_game_running() {
-            return Err("Game not running".into())
+            return Err("Game not running".into());
         }
 
         let replay_state = self.get_replay_state();
 
-        if self.settings.replay.disable_save_states_when_recording && replay_state == SuperShuckieReplayState::Recording {
+        if self.settings.replay.disable_save_states_when_recording
+            && replay_state == SuperShuckieReplayState::Recording
+        {
             return Err("Cannot load save states when recording a replay as it is disabled".into());
         }
 
@@ -328,17 +376,20 @@ impl SuperShuckieFrontend {
             return Err("Cannot load save states when playing back a replay".into());
         }
 
-        let current_rom_name = self.get_current_rom_name().expect("no rom name when game is running in load_save_state_if_exists");
+        let current_rom_name = self
+            .get_current_rom_name()
+            .expect("no rom name when game is running in load_save_state_if_exists");
         let save_states_dir = self.get_save_states_dir_for_rom(current_rom_name);
         let save_state_file = save_states_dir.join(format!("{name}.{SAVE_STATE_EXTENSION}"));
 
         if !save_state_file.is_file() {
-            return Ok(false)
+            return Ok(false);
         }
 
         self.push_save_state_history();
 
-        let save_state = std::fs::read(save_state_file).map_err(|e| format!("Failed to load save state {name}: {e}"))?;
+        let save_state = std::fs::read(save_state_file)
+            .map_err(|e| format!("Failed to load save state {name}: {e}"))?;
         self.core.load_save_state(save_state);
         Ok(true)
     }
@@ -348,29 +399,31 @@ impl SuperShuckieFrontend {
     /// If it does, and it is successfully loaded, `Ok(true)` is returned.
     ///
     /// If it does not exist, `Ok(false)` is returned.
-    pub fn load_replay_if_exists(&mut self, name: &str, override_errors: bool) -> Result<bool, UTF8CString> {
+    pub fn load_replay_if_exists(
+        &mut self,
+        name: &str,
+        override_errors: bool,
+    ) -> Result<bool, UTF8CString> {
         self.assert_replays_available()?;
 
-        let current_rom_name = self.get_current_rom_name().expect("no rom name when game is running in load_replay_if_exists");
+        let current_rom_name = self
+            .get_current_rom_name()
+            .expect("no rom name when game is running in load_replay_if_exists");
         let replay_dir = self.get_replays_dir_for_rom(current_rom_name);
         let replay_file = replay_dir.join(format!("{name}.{REPLAY_EXTENSION}"));
 
         if !replay_file.is_file() {
-            return Ok(false)
+            return Ok(false);
         }
 
         let file = match std::fs::read(replay_file) {
             Ok(n) => n,
-            Err(e) => {
-                return Err(format!("Failed to read replay {name}:\n\n{e}").into())
-            }
+            Err(e) => return Err(format!("Failed to read replay {name}:\n\n{e}").into()),
         };
 
         let mut player = match ReplayFilePlayer::new(file, override_errors) {
             Ok(n) => n,
-            Err(e) => {
-                return Err(format!("Failed to parse replay {name}:\n\n{e:?}").into())
-            }
+            Err(e) => return Err(format!("Failed to parse replay {name}:\n\n{e:?}").into()),
         };
 
         self.set_paused(true);
@@ -379,19 +432,21 @@ impl SuperShuckieFrontend {
             player.decompress_all_blobs();
         }
 
-        let current_emulator_type = self.emulator_type.expect("???? no emulator type when reloading a replay?");
+        let current_emulator_type = self
+            .emulator_type
+            .expect("???? no emulator type when reloading a replay?");
         let metadata = player.get_replay_metadata();
         let expected_type = match metadata.console_type {
             ReplayConsoleType::GameBoy => SuperShuckieEmulatorType::GameBoy,
             ReplayConsoleType::SuperGameBoy2 => SuperShuckieEmulatorType::GameBoySGB2,
             ReplayConsoleType::GameBoyColor => SuperShuckieEmulatorType::GameBoyColor,
-            _ => current_emulator_type
+            _ => current_emulator_type,
         };
 
         self.last_read_replay_stats = Some(LastReadReplayCropData {
             start: metadata.crop_start,
             end: metadata.crop_end,
-            timer_offset: metadata.timer_offset
+            timer_offset: metadata.timer_offset,
         });
 
         // TODO: let the user supply their own bios override instead
@@ -418,7 +473,7 @@ impl SuperShuckieFrontend {
 
                     Err(err.into())
                 }
-            }
+            };
         }
 
         self.save_file = Some(Arc::new("replay".into()));
@@ -432,7 +487,7 @@ impl SuperShuckieFrontend {
     #[inline]
     pub fn stop_replay_playback(&mut self) {
         let Some(r) = self.current_replay.take() else {
-            return
+            return;
         };
 
         self.last_replay_and_frame = Some((r, self.last_read_elapsed_time_stats.frames));
@@ -448,10 +503,13 @@ impl SuperShuckieFrontend {
         if !self.core.is_playing_back() {
             return None;
         }
-        
+
         let frames = self.core.get_playback_total_frames();
         let ms = self.core.get_playback_total_milliseconds();
-        Some(SuperShuckieReplayTimes { total_milliseconds: ms, total_frames: frames })
+        Some(SuperShuckieReplayTimes {
+            total_milliseconds: ms,
+            total_frames: frames,
+        })
     }
 
     fn load_builtin_bios_override(&mut self, hash: ReplayHeaderBlake3Hash) {
@@ -463,30 +521,37 @@ impl SuperShuckieFrontend {
     }
 
     fn push_save_state_history(&mut self) {
-        self.current_save_state_history.truncate(self.current_save_state_history_position);
-        self.current_save_state_history.push(self.create_save_state_now());
+        self.current_save_state_history
+            .truncate(self.current_save_state_history_position);
+        self.current_save_state_history
+            .push(self.create_save_state_now());
 
-        while self.current_save_state_history.len() > self.settings.emulation.max_save_state_history.get() {
+        while self.current_save_state_history.len()
+            > self.settings.emulation.max_save_state_history.get()
+        {
             self.current_save_state_history.remove(0);
         }
 
         self.current_save_state_history_position = self.current_save_state_history.len();
-
     }
 
     fn create_save_state_now(&self) -> Vec<u8> {
-        self.core.create_save_state().expect("Failed to create a save state for an unknown reason (this is a bug!).") // TODO: handle this failing?
+        self.core
+            .create_save_state()
+            .expect("Failed to create a save state for an unknown reason (this is a bug!).") // TODO: handle this failing?
     }
 
     /// Undo loading a save state, loading the state before loading the save state.
     pub fn undo_load_save_state(&mut self) -> bool {
         if self.current_save_state_history_position == 0 {
-            return false // no more to go
+            return false; // no more to go
         }
 
         let replay_state = self.get_replay_state();
 
-        if self.settings.replay.disable_save_states_when_recording && replay_state == SuperShuckieReplayState::Recording {
+        if self.settings.replay.disable_save_states_when_recording
+            && replay_state == SuperShuckieReplayState::Recording
+        {
             return false;
         }
 
@@ -497,7 +562,8 @@ impl SuperShuckieFrontend {
         let backup = self.create_save_state_now();
         self.current_save_state_history_position -= 1;
 
-        let history = &mut self.current_save_state_history[self.current_save_state_history_position];
+        let history =
+            &mut self.current_save_state_history[self.current_save_state_history_position];
         let state_to_load = std::mem::replace(history, backup);
 
         self.core.load_save_state(state_to_load);
@@ -507,12 +573,14 @@ impl SuperShuckieFrontend {
     /// Redo loading a save state, loading the save state before undoing loading the save state.
     pub fn redo_load_save_state(&mut self) -> bool {
         if self.current_save_state_history_position == self.current_save_state_history.len() {
-            return false // no more to go
+            return false; // no more to go
         }
 
         let replay_state = self.get_replay_state();
 
-        if self.settings.replay.disable_save_states_when_recording && replay_state == SuperShuckieReplayState::Recording {
+        if self.settings.replay.disable_save_states_when_recording
+            && replay_state == SuperShuckieReplayState::Recording
+        {
             return false;
         }
 
@@ -522,7 +590,8 @@ impl SuperShuckieFrontend {
 
         let backup = self.create_save_state_now();
 
-        let history = &mut self.current_save_state_history[self.current_save_state_history_position];
+        let history =
+            &mut self.current_save_state_history[self.current_save_state_history_position];
         self.current_save_state_history_position += 1;
 
         let state_to_load = std::mem::replace(history, backup);
@@ -539,34 +608,36 @@ impl SuperShuckieFrontend {
 
     pub fn on_user_input(&mut self, input: UserInput, value: f64) {
         let Some(mode) = self.emulator_type else {
-            return
+            return;
         };
 
         let controls = self.get_control_settings(mode);
 
         let Some(control) = (match input {
             UserInput::Keyboard { keycode } => controls.keyboard_controls.get(&keycode).copied(),
-            UserInput::Button { button, controller } => {
-                self.connected_controllers.get(&controller)
-                    .and_then(|i| controls.controller_controls.get(i.as_str()))
-                    .and_then(|i| i.buttons.get(&button))
-                    .copied()
-            }
-            UserInput::Axis { axis, controller } => {
-                self.connected_controllers.get(&controller)
-                    .and_then(|i| controls.controller_controls.get(i.as_str()))
-                    .and_then(|i| i.axis.get(&axis))
-                    .copied()
-            }
-        })
-        else {
-            return
+            UserInput::Button { button, controller } => self
+                .connected_controllers
+                .get(&controller)
+                .and_then(|i| controls.controller_controls.get(i.as_str()))
+                .and_then(|i| i.buttons.get(&button))
+                .copied(),
+            UserInput::Axis { axis, controller } => self
+                .connected_controllers
+                .get(&controller)
+                .and_then(|i| controls.controller_controls.get(i.as_str()))
+                .and_then(|i| i.axis.get(&axis))
+                .copied(),
+        }) else {
+            return;
         };
 
         let pressed = value > 0.5;
 
         if control.control.is_button() {
-            if pressed && self.settings.replay.auto_stop_playback_on_input && self.get_replay_playback_stats().is_some() {
+            if pressed
+                && self.settings.replay.auto_stop_playback_on_input
+                && self.get_replay_playback_stats().is_some()
+            {
                 self.stop_replay_playback();
             }
 
@@ -576,13 +647,15 @@ impl SuperShuckieFrontend {
 
             match control.modifier {
                 ControlModifier::Normal => {
-                    control.control.set_for_input(&mut self.current_input, pressed);
+                    control
+                        .control
+                        .set_for_input(&mut self.current_input, pressed);
                     self.core.enqueue_input(self.current_input);
-                },
+                }
                 ControlModifier::Rapid => {
                     if self.current_rapid_fire_input.is_none() {
                         if !pressed {
-                            return
+                            return;
                         }
 
                         let mut new_rapid_fire = SuperShuckieRapidFire::default();
@@ -591,23 +664,28 @@ impl SuperShuckieFrontend {
                         self.current_rapid_fire_input = Some(new_rapid_fire);
                     }
 
-                    let Some(input) = self.current_rapid_fire_input.as_mut() else { unreachable!("we just enabled rapid fire input...!") };
+                    let Some(input) = self.current_rapid_fire_input.as_mut() else {
+                        unreachable!("we just enabled rapid fire input...!")
+                    };
                     control.control.set_for_input(&mut input.input, pressed);
                     if !pressed && input.input.is_empty() {
                         self.current_rapid_fire_input = None;
                     }
-                    self.core.set_rapid_fire_input(self.current_rapid_fire_input);
-                },
+                    self.core
+                        .set_rapid_fire_input(self.current_rapid_fire_input);
+                }
                 ControlModifier::Toggle => {
                     if !pressed {
-                        return
+                        return;
                     }
-                    
+
                     if self.current_toggled_input.is_none() {
                         self.current_toggled_input = Some(Input::new());
                     }
 
-                    let Some(input) = self.current_toggled_input.as_mut() else { unreachable!("we just enabled toggled input...!") };
+                    let Some(input) = self.current_toggled_input.as_mut() else {
+                        unreachable!("we just enabled toggled input...!")
+                    };
                     control.control.invert_for_input(input);
                     if !pressed && input.is_empty() {
                         self.current_toggled_input = None;
@@ -615,19 +693,24 @@ impl SuperShuckieFrontend {
                     self.core.set_toggled_input(self.current_toggled_input);
                 }
             }
-        }
-        else if self.is_game_running() {
+        } else if self.is_game_running() {
             match control.control {
                 Control::Turbo => {
-                    if !self.settings.replay.disable_speed_changes_when_recording || self.get_replay_state() != SuperShuckieReplayState::Recording {
+                    if !self.settings.replay.disable_speed_changes_when_recording
+                        || self.get_replay_state() != SuperShuckieReplayState::Recording
+                    {
                         self.apply_turbo(value)
                     }
-                },
-                Control::Reset => if pressed {
-                    self.core.hard_reset();
                 }
-                Control::Pause => if pressed && self.is_game_running() {
-                    self.set_paused(!self.is_paused());
+                Control::Reset => {
+                    if pressed {
+                        self.core.hard_reset();
+                    }
+                }
+                Control::Pause => {
+                    if pressed && self.is_game_running() {
+                        self.set_paused(!self.is_paused());
+                    }
                 }
 
                 Control::A => unreachable!(),
@@ -649,32 +732,37 @@ impl SuperShuckieFrontend {
     pub fn load_rom<P: AsRef<Path>>(&mut self, path: P) -> Result<(), UTF8CString> {
         let path = path.as_ref();
         let Ok(path) = absolute(path) else {
-            return Err(format!("Can't resolve path {} (failed)", path.display()).into())
+            return Err(format!("Can't resolve path {} (failed)", path.display()).into());
         };
         let Some(path_utf8) = path.to_str() else {
-            return Err(format!("Can't resolve path {} (not UTF-8)", path.display()).into())
+            return Err(format!("Can't resolve path {} (not UTF-8)", path.display()).into());
         };
 
         let Some(filename) = path.file_name().and_then(|i| i.to_str()) else {
             return Err(format!(
                 "{} does not appear to be a valid ROM file (missing filename)",
                 path.display()
-            ).into())
+            )
+            .into());
         };
 
         let Some(extension) = path.extension().and_then(|i| i.to_str()) else {
-            return Err(format!("{filename} does not appear to be a valid ROM file (missing extension)").into())
+            return Err(format!(
+                "{filename} does not appear to be a valid ROM file (missing extension)"
+            )
+            .into());
         };
 
-        let data = std::fs::read(&path).map_err(|e| {
-            format!("Failed to read ROM at {filename}: {e}")
-        })?;
+        let data =
+            std::fs::read(&path).map_err(|e| format!("Failed to read ROM at {filename}: {e}"))?;
 
         let emulator_to_use = match extension.to_lowercase().as_str() {
             "gb" | "gbc" => self.choose_for_game_boy(data.as_slice()),
             "gba" => SuperShuckieEmulatorType::GameBoyAdvance,
             "nds" => SuperShuckieEmulatorType::NintendoDS,
-            unknown => return Err(format!("Unknown or unsupported ROM file type .{unknown}").into())
+            unknown => {
+                return Err(format!("Unknown or unsupported ROM file type .{unknown}").into());
+            }
         };
 
         self.create_userdata_for_rom(filename)?;
@@ -686,7 +774,10 @@ impl SuperShuckieFrontend {
         self.reload_core();
 
         let path_cstr = UTF8CString::from_str(path_utf8);
-        self.settings.recent_roms.recent_roms.retain(|i| i != &path_cstr);
+        self.settings
+            .recent_roms
+            .recent_roms
+            .retain(|i| i != &path_cstr);
         self.settings.recent_roms.recent_roms.insert(0, path_cstr);
         self.last_replay_and_frame = None;
 
@@ -709,19 +800,33 @@ impl SuperShuckieFrontend {
     #[inline]
     pub fn get_control_settings(&self, emulator_type: SuperShuckieEmulatorType) -> &Controls {
         match emulator_type {
-            SuperShuckieEmulatorType::GameBoySGB2 | SuperShuckieEmulatorType::GameBoyColor | SuperShuckieEmulatorType::GameBoy => &self.settings.game_boy_settings.controls,
-            SuperShuckieEmulatorType::GameBoyAdvance => &self.settings.game_boy_advance_settings.controls,
-            SuperShuckieEmulatorType::NintendoDS => &self.settings.nintendo_ds_settings.controls
+            SuperShuckieEmulatorType::GameBoySGB2
+            | SuperShuckieEmulatorType::GameBoyColor
+            | SuperShuckieEmulatorType::GameBoy => &self.settings.game_boy_settings.controls,
+            SuperShuckieEmulatorType::GameBoyAdvance => {
+                &self.settings.game_boy_advance_settings.controls
+            }
+            SuperShuckieEmulatorType::NintendoDS => &self.settings.nintendo_ds_settings.controls,
         }
     }
 
     /// Overwrite the control settings.
     #[inline]
-    pub fn set_control_settings(&mut self, controls: Controls, emulator_type: SuperShuckieEmulatorType) {
+    pub fn set_control_settings(
+        &mut self,
+        controls: Controls,
+        emulator_type: SuperShuckieEmulatorType,
+    ) {
         *match emulator_type {
-            SuperShuckieEmulatorType::GameBoySGB2 | SuperShuckieEmulatorType::GameBoyColor | SuperShuckieEmulatorType::GameBoy => &mut self.settings.game_boy_settings.controls,
-            SuperShuckieEmulatorType::GameBoyAdvance => &mut self.settings.game_boy_advance_settings.controls,
-            SuperShuckieEmulatorType::NintendoDS => &mut self.settings.nintendo_ds_settings.controls
+            SuperShuckieEmulatorType::GameBoySGB2
+            | SuperShuckieEmulatorType::GameBoyColor
+            | SuperShuckieEmulatorType::GameBoy => &mut self.settings.game_boy_settings.controls,
+            SuperShuckieEmulatorType::GameBoyAdvance => {
+                &mut self.settings.game_boy_advance_settings.controls
+            }
+            SuperShuckieEmulatorType::NintendoDS => {
+                &mut self.settings.nintendo_ds_settings.controls
+            }
         } = controls;
     }
 
@@ -733,8 +838,12 @@ impl SuperShuckieFrontend {
 
     fn create_userdata_for_rom(&mut self, rom: &str) -> Result<(), UTF8CString> {
         fn create_if_not_dir(what: &Path) -> Result<(), UTF8CString> {
-            if !what.is_dir() && let Err(e) = std::fs::create_dir(what) {
-                return Err(format!("Failed to create userdata dir for {}: {e}", what.display()).into());
+            if !what.is_dir()
+                && let Err(e) = std::fs::create_dir(what)
+            {
+                return Err(
+                    format!("Failed to create userdata dir for {}: {e}", what.display()).into(),
+                );
             }
             Ok(())
         }
@@ -770,35 +879,51 @@ impl SuperShuckieFrontend {
 
     #[inline]
     pub fn get_dir_for_current_rom(&self) -> Option<UTF8CString> {
-        self.get_current_rom_name()
-            .map(|rom| self.get_userdir_for_rom(rom).to_str().expect("rom path is not UTF-8").into())
+        self.get_current_rom_name().map(|rom| {
+            self.get_userdir_for_rom(rom)
+                .to_str()
+                .expect("rom path is not UTF-8")
+                .into()
+        })
     }
 
     #[inline]
     pub fn reload_core(&mut self) {
-        let emulator_type = self.emulator_type.expect("reload_rom_in_place with no emulator type");
+        let emulator_type = self
+            .emulator_type
+            .expect("reload_rom_in_place with no emulator type");
         self.bios_override = None;
         self.instantiate_and_load_core(emulator_type);
     }
 
     fn instantiate_and_load_core(&mut self, emulator_type: SuperShuckieEmulatorType) {
-        let rom_name = self.get_current_rom_name().expect("reload_rom_in_place with no loaded ROM");
-        let save_file = self.get_current_save_name().expect("reload_rom_in_place with no save file");
+        let rom_name = self
+            .get_current_rom_name()
+            .expect("reload_rom_in_place with no loaded ROM");
+        let save_file = self
+            .get_current_save_name()
+            .expect("reload_rom_in_place with no save file");
         let save_file_data = self.get_save_file_data(rom_name, save_file);
-        let rom_data = self.loaded_rom_data.as_ref().expect("reload_rom_in_place with no loaded rom");
+        let rom_data = self
+            .loaded_rom_data
+            .as_ref()
+            .expect("reload_rom_in_place with no loaded rom");
         let core = self.make_new_core(rom_data, save_file_data, emulator_type);
         self.switch_core(ThreadedSuperShuckieCore::new(core));
     }
 
     fn switch_core(&mut self, core: ThreadedSuperShuckieCore) {
         self.before_unload_or_reload_rom();
-        let was_transferred = self.settings.pokeabyte.enabled && self.core.transfer_pokeabyte_integration(&core);
+        let was_transferred =
+            self.settings.pokeabyte.enabled && self.core.transfer_pokeabyte_integration(&core);
         self.assign_core(core);
         self.after_switch_core();
 
         self.force_refresh_screens();
         self.current_input = Input::default();
-        self.core.set_speed(Speed::from_multiplier_float(self.settings.emulation.base_speed_multiplier));
+        self.core.set_speed(Speed::from_multiplier_float(
+            self.settings.emulation.base_speed_multiplier,
+        ));
         if !was_transferred && self.settings.pokeabyte.enabled {
             let _ = self.set_pokeabyte_enabled(true);
         }
@@ -817,22 +942,47 @@ impl SuperShuckieFrontend {
         self.current_save_state_history_position = 0;
     }
 
-    fn make_new_core(&self, rom_data: &[u8], save_file: Option<Vec<u8>>, emulator_type: SuperShuckieEmulatorType) -> Box<dyn EmulatorCore> {
+    fn make_new_core(
+        &self,
+        rom_data: &[u8],
+        save_file: Option<Vec<u8>>,
+        emulator_type: SuperShuckieEmulatorType,
+    ) -> Box<dyn EmulatorCore> {
         let bios = self.get_bios_for_core(emulator_type);
 
         let sram = save_file.as_ref().map(|i| i.as_slice());
 
         let core: Box<dyn EmulatorCore> = match emulator_type {
-            SuperShuckieEmulatorType::GameBoy => Box::new(GameBoyColor::new_from_rom(rom_data, bios.as_slice(), sram, Model::DmgB)),
-            SuperShuckieEmulatorType::GameBoySGB2 => Box::new(GameBoyColor::new_from_rom(rom_data, bios.as_slice(), sram, Model::Sgb2)),
-            SuperShuckieEmulatorType::GameBoyColor => Box::new(GameBoyColor::new_from_rom(rom_data, bios.as_slice(), sram, Model::Cgb0)),
-            SuperShuckieEmulatorType::GameBoyAdvance => Box::new(GameBoyAdvance::new_from_rom(rom_data, sram, bios.as_slice(), std_timestamp_provider())),
+            SuperShuckieEmulatorType::GameBoy => Box::new(GameBoyColor::new_from_rom(
+                rom_data,
+                bios.as_slice(),
+                sram,
+                Model::DmgB,
+            )),
+            SuperShuckieEmulatorType::GameBoySGB2 => Box::new(GameBoyColor::new_from_rom(
+                rom_data,
+                bios.as_slice(),
+                sram,
+                Model::Sgb2,
+            )),
+            SuperShuckieEmulatorType::GameBoyColor => Box::new(GameBoyColor::new_from_rom(
+                rom_data,
+                bios.as_slice(),
+                sram,
+                Model::Cgb0,
+            )),
+            SuperShuckieEmulatorType::GameBoyAdvance => Box::new(GameBoyAdvance::new_from_rom(
+                rom_data,
+                sram,
+                bios.as_slice(),
+                std_timestamp_provider(),
+            )),
             SuperShuckieEmulatorType::NintendoDS => {
                 let mut core = Box::new(NintendoDS::new_from_rom(
                     rom_data,
                     sram,
                     std_timestamp_provider(),
-                    self.settings.nintendo_ds_settings.jit
+                    self.settings.nintendo_ds_settings.jit,
                 ));
 
                 let date = self.get_nds_date().get_cleaned();
@@ -842,7 +992,7 @@ impl SuperShuckieFrontend {
                     date.day,
                     date.hour,
                     date.minute,
-                    date.second
+                    date.second,
                 );
 
                 core
@@ -853,7 +1003,10 @@ impl SuperShuckieFrontend {
     }
 
     fn get_current_save_file_name_for_rom(&mut self, rom: &str) -> UTF8CString {
-        self.settings.get_rom_config_or_default(rom).save_name.clone()
+        self.settings
+            .get_rom_config_or_default(rom)
+            .save_name
+            .clone()
     }
 
     fn get_save_file_data(&self, rom: &str, save_file: &str) -> Option<Vec<u8>> {
@@ -876,10 +1029,14 @@ impl SuperShuckieFrontend {
 
         // Defaults
         match emulator_kind {
-            SuperShuckieEmulatorType::GameBoy | SuperShuckieEmulatorType::GameBoySGB2 => include_bytes!("../../bootrom/dmg/dmg.bin").to_vec(),
-            SuperShuckieEmulatorType::GameBoyColor => include_bytes!("../../bootrom/cgb/cgb_boot/cgb_boot_fast.bin").to_vec(),
+            SuperShuckieEmulatorType::GameBoy | SuperShuckieEmulatorType::GameBoySGB2 => {
+                include_bytes!("../../bootrom/dmg/dmg.bin").to_vec()
+            }
+            SuperShuckieEmulatorType::GameBoyColor => {
+                include_bytes!("../../bootrom/cgb/cgb_boot/cgb_boot_fast.bin").to_vec()
+            }
             SuperShuckieEmulatorType::GameBoyAdvance => Vec::new(),
-            SuperShuckieEmulatorType::NintendoDS => Vec::new()
+            SuperShuckieEmulatorType::NintendoDS => Vec::new(),
         }
     }
 
@@ -904,8 +1061,7 @@ impl SuperShuckieFrontend {
     pub fn set_paused(&mut self, paused: bool) {
         if paused {
             self.core.pause();
-        }
-        else {
+        } else {
             self.core.start();
         }
     }
@@ -923,16 +1079,24 @@ impl SuperShuckieFrontend {
     /// Save the SRAM.
     pub fn save_sram(&mut self) -> Result<(), UTF8CString> {
         if !self.is_game_running() {
-            return Err("Game not running".into())
+            return Err("Game not running".into());
         }
 
-        let current_rom = self.get_current_rom_name().expect("save_sram with no current ROM");
-        let current_save = self.get_current_save_name().expect("save_sram with no current save");
+        let current_rom = self
+            .get_current_rom_name()
+            .expect("save_sram with no current ROM");
+        let current_save = self
+            .get_current_save_name()
+            .expect("save_sram with no current save");
 
-        let sram = self.core.get_sram().expect("save_sram failed to get sram (BUG!)");
+        let sram = self
+            .core
+            .get_sram()
+            .expect("save_sram failed to get sram (BUG!)");
         let save_file = self.get_save_path(current_rom, current_save);
 
-        std::fs::write(&save_file, sram).map_err(|e| format!("Failed to write SRAM to disk: {e}").into())
+        std::fs::write(&save_file, sram)
+            .map_err(|e| format!("Failed to write SRAM to disk: {e}").into())
     }
 
     fn save_sram_unchecked(&mut self) {
@@ -960,14 +1124,20 @@ impl SuperShuckieFrontend {
             Some(n) => match n {
                 SuperShuckieEmulatorType::GameBoy
                 | SuperShuckieEmulatorType::GameBoySGB2
-                | SuperShuckieEmulatorType::GameBoyColor => &mut self.settings.game_boy_settings.video_scale,
-                SuperShuckieEmulatorType::GameBoyAdvance => &mut self.settings.game_boy_advance_settings.video_scale,
-                SuperShuckieEmulatorType::NintendoDS => &mut self.settings.nintendo_ds_settings.video_scale
-            }
+                | SuperShuckieEmulatorType::GameBoyColor => {
+                    &mut self.settings.game_boy_settings.video_scale
+                }
+                SuperShuckieEmulatorType::GameBoyAdvance => {
+                    &mut self.settings.game_boy_advance_settings.video_scale
+                }
+                SuperShuckieEmulatorType::NintendoDS => {
+                    &mut self.settings.nintendo_ds_settings.video_scale
+                }
+            },
         };
 
         if scale == *old_scale {
-            return
+            return;
         }
 
         *old_scale = scale;
@@ -994,8 +1164,12 @@ impl SuperShuckieFrontend {
     /// Set a custom setting.
     pub fn set_custom_setting(&mut self, setting: &str, value: Option<UTF8CString>) {
         match value {
-            Some(n) => { self.settings.custom.insert(setting.to_owned(), n); },
-            None => { self.settings.custom.remove(setting); }
+            Some(n) => {
+                self.settings.custom.insert(setting.to_owned(), n);
+            }
+            None => {
+                self.settings.custom.remove(setting);
+            }
         }
     }
 
@@ -1021,7 +1195,7 @@ impl SuperShuckieFrontend {
     #[inline]
     pub fn set_jit_enabled(&mut self, enabled: bool) {
         if self.settings.nintendo_ds_settings.jit == enabled {
-            return
+            return;
         }
         self.settings.nintendo_ds_settings.jit = enabled;
 
@@ -1030,11 +1204,13 @@ impl SuperShuckieFrontend {
             self.stop_replay_playback();
 
             self.core.pause();
-            let state = self.core.create_save_state().expect("failed to make save state?");
+            let state = self
+                .core
+                .create_save_state()
+                .expect("failed to make save state?");
             self.reload_core();
             self.core.load_save_state(state);
         }
-
     }
 
     /// Get a custom setting.
@@ -1053,7 +1229,9 @@ impl SuperShuckieFrontend {
         self.set_current_save_file(save_file);
 
         if initialize {
-            let rom_name = self.get_current_rom_name_arc().expect("save file when not running");
+            let rom_name = self
+                .get_current_rom_name_arc()
+                .expect("save file when not running");
             self.delete_save_file_data(rom_name.as_str(), save_file);
         }
 
@@ -1070,8 +1248,12 @@ impl SuperShuckieFrontend {
 
         self.save_sram_unchecked();
 
-        let rom_name = self.get_current_rom_name_arc().expect("save file when not running");
-        self.settings.get_rom_config_or_default(rom_name.as_str()).save_name = save_file.into();
+        let rom_name = self
+            .get_current_rom_name_arc()
+            .expect("save file when not running");
+        self.settings
+            .get_rom_config_or_default(rom_name.as_str())
+            .save_name = save_file.into();
         self.save_file = Some(Arc::new(save_file.into()));
     }
 
@@ -1097,7 +1279,13 @@ impl SuperShuckieFrontend {
             self.core.stop_recording_replay();
 
             if let Some(r) = self.recording_replay_file.take() {
-                errors += &format!("\n\nYour recording was stopped. The temp file ({}) was not deleted.", r.temp_replay_path.file_name().expect("no temp file filename???").display());
+                errors += &format!(
+                    "\n\nYour recording was stopped. The temp file ({}) was not deleted.",
+                    r.temp_replay_path
+                        .file_name()
+                        .expect("no temp file filename???")
+                        .display()
+                );
             }
         }
 
@@ -1109,57 +1297,63 @@ impl SuperShuckieFrontend {
                 *stats = OnceCell::new();
             };
 
-            let make_stats = |what: &SuperShuckieFrontend, stats: &OnceCell<Arc<Stats>>| -> Arc<Stats> {
-                stats.get_or_init(move || {
-                    let counters = what.get_replay_counters();
+            let make_stats = |what: &SuperShuckieFrontend,
+                              stats: &OnceCell<Arc<Stats>>|
+             -> Arc<Stats> {
+                stats
+                    .get_or_init(move || {
+                        let counters = what.get_replay_counters();
 
-                    // use cached to avoid DoSing the emulator lol
-                    let stats = what.last_read_elapsed_time_stats;
+                        // use cached to avoid DoSing the emulator lol
+                        let stats = what.last_read_elapsed_time_stats;
 
-                    let replay_state = what.get_replay_state();
-                    let is_playing_back = replay_state == SuperShuckieReplayState::Playback;
-                    let is_recording = replay_state == SuperShuckieReplayState::Recording;
-                    let is_playback_finished = what.core.is_replay_playback_finished();
+                        let replay_state = what.get_replay_state();
+                        let is_playing_back = replay_state == SuperShuckieReplayState::Playback;
+                        let is_recording = replay_state == SuperShuckieReplayState::Recording;
+                        let is_playback_finished = what.core.is_replay_playback_finished();
 
-                    let replay_stats = what.last_read_replay_stats.as_ref();
+                        let replay_stats = what.last_read_replay_stats.as_ref();
 
-                    let timer_start = replay_stats.and_then(|i| i.start).map(|n| n.1.0 as u32);
-                    let timer_end = replay_stats.and_then(|i| i.end).map(|n| n.1.0 as u32);
-                    let timer_offset = replay_stats.and_then(|i| i.timer_offset).map(|n| n.0 as u32);
+                        let timer_start = replay_stats.and_then(|i| i.start).map(|n| n.1.0 as u32);
+                        let timer_end = replay_stats.and_then(|i| i.end).map(|n| n.1.0 as u32);
+                        let timer_offset = replay_stats
+                            .and_then(|i| i.timer_offset)
+                            .map(|n| n.0 as u32);
 
-                    let mut timer_current = if let Some(start) = timer_start {
-                        let value = stats.milliseconds.saturating_sub(start);
+                        let mut timer_current = if let Some(start) = timer_start {
+                            let value = stats.milliseconds.saturating_sub(start);
 
-                        if let Some(end) = timer_end {
-                            Some(value.min(end.saturating_sub(start)))
-                        }
-                        else {
-                            Some(value)
-                        }
-                    }
-                    else {
-                        None
-                    };
+                            if let Some(end) = timer_end {
+                                Some(value.min(end.saturating_sub(start)))
+                            } else {
+                                Some(value)
+                            }
+                        } else {
+                            None
+                        };
 
-                    if let Some(c) = timer_current.as_mut() && let Some(offset) = timer_offset {
-                        *c = c.wrapping_add(offset)
-                    };
+                        if let Some(c) = timer_current.as_mut()
+                            && let Some(offset) = timer_offset
+                        {
+                            *c = c.wrapping_add(offset)
+                        };
 
-                    Arc::new(Stats {
-                        time_start: timer_start,
-                        time_end: timer_end,
-                        time_current: timer_current,
-                        time_offset: timer_offset,
-                        total_elapsed_time: stats.milliseconds,
-                        total_elapsed_frames: stats.frames,
-                        is_playing_back,
-                        is_recording,
-                        is_playback_finished,
-                        current_speed: stats.speed.into_multiplier_float(),
-                        counters,
-                        is_paused: what.is_paused(),
+                        Arc::new(Stats {
+                            time_start: timer_start,
+                            time_end: timer_end,
+                            time_current: timer_current,
+                            time_offset: timer_offset,
+                            total_elapsed_time: stats.milliseconds,
+                            total_elapsed_frames: stats.frames,
+                            is_playing_back,
+                            is_recording,
+                            is_playback_finished,
+                            current_speed: stats.speed.into_multiplier_float(),
+                            counters,
+                            is_paused: what.is_paused(),
+                        })
                     })
-                }).clone()
+                    .clone()
             };
 
             while let Some(s) = s.next_server_command() {
@@ -1169,7 +1363,12 @@ impl SuperShuckieFrontend {
                     }
                     SuperShuckieServerCommand::MarkStart(t, timer_offset) => {
                         reset_stats(&mut stats);
-                        let _ = t.send(self.mark_replay_start(TimestampMillis(timer_offset as UnsignedInteger)).is_ok());
+                        let _ = t.send(
+                            self.mark_replay_start(TimestampMillis(
+                                timer_offset as UnsignedInteger,
+                            ))
+                            .is_ok(),
+                        );
                     }
                     SuperShuckieServerCommand::MarkEnd(t) => {
                         reset_stats(&mut stats);
@@ -1177,7 +1376,8 @@ impl SuperShuckieFrontend {
                     }
                     SuperShuckieServerCommand::IncrementCounter(t, name, counter) => {
                         reset_stats(&mut stats);
-                        let _ = t.send(self.get_replay_state() == SuperShuckieReplayState::Recording);
+                        let _ =
+                            t.send(self.get_replay_state() == SuperShuckieReplayState::Recording);
                         self.change_replay_counter(name, counter);
                     }
                     SuperShuckieServerCommand::SetPaused(t, paused) => {
@@ -1188,7 +1388,7 @@ impl SuperShuckieFrontend {
                     SuperShuckieServerCommand::LoadReplay(t, replay) => {
                         let _ = match self.load_replay_if_exists(&replay, true) {
                             Ok(true) => t.send(true),
-                            _ => t.send(false)
+                            _ => t.send(false),
                         };
                     }
                     SuperShuckieServerCommand::GoToFrame(t, frame) => {
@@ -1200,22 +1400,27 @@ impl SuperShuckieFrontend {
                         let _ = t.send(true);
                     }
                     SuperShuckieServerCommand::EnumerateReplays(t) => {
-                        let replays = replays.get_or_init(|| {
-                            if let Some(n) = self.get_current_rom_name() {
-                                Arc::new(self.get_all_replays_for_rom(n).iter().map(UTF8CString::to_string).collect())
-                            }
-                            else {
-                                Arc::new(Vec::new())
-                            }
-                        }).clone();
+                        let replays = replays
+                            .get_or_init(|| {
+                                if let Some(n) = self.get_current_rom_name() {
+                                    Arc::new(
+                                        self.get_all_replays_for_rom(n)
+                                            .iter()
+                                            .map(UTF8CString::to_string)
+                                            .collect(),
+                                    )
+                                } else {
+                                    Arc::new(Vec::new())
+                                }
+                            })
+                            .clone();
                         let _ = t.send(replays);
                     }
                     SuperShuckieServerCommand::SetPlaybackSpeed(t, speed) => {
                         if self.is_game_running() {
                             self.core.set_speed(Speed::from_multiplier_float(speed));
                             let _ = t.send(true);
-                        }
-                        else {
+                        } else {
                             let _ = t.send(false);
                         }
                     }
@@ -1227,8 +1432,7 @@ impl SuperShuckieFrontend {
 
         if errors.is_empty() {
             Ok(())
-        }
-        else {
+        } else {
             Err(errors.trim().into())
         }
     }
@@ -1236,7 +1440,7 @@ impl SuperShuckieFrontend {
     fn refresh_screen(&mut self, force: bool) {
         let current_stats = self.core.get_elapsed_time();
         if !force && current_stats.frames == self.last_read_elapsed_time_stats.frames {
-            return
+            return;
         }
 
         self.last_read_elapsed_time_stats = current_stats;
@@ -1334,7 +1538,7 @@ impl SuperShuckieFrontend {
         // TODO: handle errors here?
         let _ = std::fs::write(
             &self.config_dir.join(SETTINGS_FILE),
-            serde_json::to_string_pretty(&self.settings).expect("failed to serialize")
+            serde_json::to_string_pretty(&self.settings).expect("failed to serialize"),
         );
     }
 
@@ -1350,14 +1554,21 @@ impl SuperShuckieFrontend {
     /// If `name` is set, that name will be used.
     ///
     /// Returns the name of the replay if started.
-    pub fn start_recording_replay(&mut self, name: Option<&str>) -> Result<UTF8CString, UTF8CString> {
+    pub fn start_recording_replay(
+        &mut self,
+        name: Option<&str>,
+    ) -> Result<UTF8CString, UTF8CString> {
         self.assert_replays_available()?;
 
-        let current_rom_name = self.get_current_rom_name_arc().expect("no rom name when game is running in start_recording_replay");
+        let current_rom_name = self
+            .get_current_rom_name_arc()
+            .expect("no rom name when game is running in start_recording_replay");
         let save_states_dir = self.get_replays_dir_for_rom(current_rom_name.as_str());
 
-        let (final_file, final_replay, final_replay_path) = self.load_file_or_make_generic(&save_states_dir, name, None, REPLAY_EXTENSION)?;
-        let (temp_file, _, temp_replay) = self.load_file_or_make_generic(&save_states_dir, name, Some("temp"), REPLAY_EXTENSION)?;
+        let (final_file, final_replay, final_replay_path) =
+            self.load_file_or_make_generic(&save_states_dir, name, None, REPLAY_EXTENSION)?;
+        let (temp_file, _, temp_replay) =
+            self.load_file_or_make_generic(&save_states_dir, name, Some("temp"), REPLAY_EXTENSION)?;
 
         if self.settings.replay.auto_pause_on_record {
             self.set_paused(true);
@@ -1366,33 +1577,38 @@ impl SuperShuckieFrontend {
         self.last_read_replay_stats = None;
         self.last_replay_and_frame = None;
 
-        self.core.start_recording_replay(PartialReplayRecordMetadata {
-            rom_name: current_rom_name.to_string(),
-            rom_filename: current_rom_name.to_string(),
+        self.core
+            .start_recording_replay(PartialReplayRecordMetadata {
+                rom_name: current_rom_name.to_string(),
+                rom_filename: current_rom_name.to_string(),
 
-            settings: ReplayFileRecorderSettings {
-                minimum_uncompressed_bytes_per_blob: (self.settings.replay.max_recording_blob_size_mb.get() as usize)
-                    .saturating_mul(1024)
-                    .saturating_mul(1024),
-                compression_level: self.settings.replay.zstd_compression_level
-            },
+                settings: ReplayFileRecorderSettings {
+                    minimum_uncompressed_bytes_per_blob: (self
+                        .settings
+                        .replay
+                        .max_recording_blob_size_mb
+                        .get() as usize)
+                        .saturating_mul(1024)
+                        .saturating_mul(1024),
+                    compression_level: self.settings.replay.zstd_compression_level,
+                },
 
-            // TODO: patches
-            patch_format: ReplayPatchFormat::Unpatched,
-            patch_target_checksum: ReplayHeaderBlake3Hash::default(),
-            patch_data: ByteVec::default(),
+                // TODO: patches
+                patch_format: ReplayPatchFormat::Unpatched,
+                patch_target_checksum: ReplayHeaderBlake3Hash::default(),
+                patch_data: ByteVec::default(),
 
-            frames_per_keyframe: self.settings.replay.frames_per_keyframe,
+                frames_per_keyframe: self.settings.replay.frames_per_keyframe,
 
-            // have a buffer so we don't destroy your SSD
-            final_file: BufWriter::with_capacity(8 * 1024 * 1024, final_file),
-            temp_file: BufWriter::with_capacity(8 * 1024 * 1024, temp_file),
-        });
+                // have a buffer so we don't destroy your SSD
+                final_file: BufWriter::with_capacity(8 * 1024 * 1024, final_file),
+                temp_file: BufWriter::with_capacity(8 * 1024 * 1024, temp_file),
+            });
 
         self.recording_replay_file = Some(ReplayFileInfo {
             final_replay_name: final_replay.clone().into(),
             temp_replay_path: temp_replay,
-            final_replay_path
+            final_replay_path,
         });
 
         Ok(final_replay.into())
@@ -1407,7 +1623,9 @@ impl SuperShuckieFrontend {
             return Err("No game running".into());
         }
 
-        if self.settings.nintendo_ds_settings.jit && emulator_type == SuperShuckieEmulatorType::NintendoDS {
+        if self.settings.nintendo_ds_settings.jit
+            && emulator_type == SuperShuckieEmulatorType::NintendoDS
+        {
             return Err("Replays are disabled for Nintendo DS (JIT enabled)".into());
         }
 
@@ -1417,7 +1635,7 @@ impl SuperShuckieFrontend {
     /// Stop recording replay.
     pub fn stop_recording_replay(&mut self) {
         let Some(replay_file) = self.recording_replay_file.take() else {
-            return
+            return;
         };
 
         // FIXME: We should make sure that it actually finalized here before deleting the temp file.
@@ -1436,21 +1654,22 @@ impl SuperShuckieFrontend {
     #[inline]
     pub fn continue_last_replay(&mut self) -> Result<bool, UTF8CString> {
         let Some((name, frame)) = self.last_replay_and_frame.take() else {
-            return Ok(false)
+            return Ok(false);
         };
 
         self.load_replay_if_exists(name.as_str(), true)?;
         let current_frame = self.core.get_elapsed_time().frames;
 
         if frame == current_frame {
-            return Ok(true)
+            return Ok(true);
         }
 
         self.core.pause();
         self.core.go_to_replay_frame(frame);
 
         let mut infinite_loop_prevention = 0;
-        while self.core.get_elapsed_time().frames == current_frame && infinite_loop_prevention < 50 {
+        while self.core.get_elapsed_time().frames == current_frame && infinite_loop_prevention < 50
+        {
             std::thread::sleep(Duration::from_millis(100));
             self.core.rendezvous();
             infinite_loop_prevention += 1;
@@ -1474,7 +1693,10 @@ impl SuperShuckieFrontend {
     /// Get all save states for the given ROM.
     #[inline]
     pub fn get_all_save_states_for_rom(&self, rom: &str) -> Vec<UTF8CString> {
-        list_files_in_dir_with_extension(&self.get_save_states_dir_for_rom(rom), SAVE_STATE_EXTENSION)
+        list_files_in_dir_with_extension(
+            &self.get_save_states_dir_for_rom(rom),
+            SAVE_STATE_EXTENSION,
+        )
     }
 
     /// Get all replays for the given ROM.
@@ -1551,10 +1773,16 @@ impl SuperShuckieFrontend {
             Some(n) => match n {
                 SuperShuckieEmulatorType::GameBoy
                 | SuperShuckieEmulatorType::GameBoySGB2
-                | SuperShuckieEmulatorType::GameBoyColor => self.settings.game_boy_settings.video_scale,
-                SuperShuckieEmulatorType::GameBoyAdvance => self.settings.game_boy_advance_settings.video_scale,
-                SuperShuckieEmulatorType::NintendoDS => self.settings.nintendo_ds_settings.video_scale
-            }
+                | SuperShuckieEmulatorType::GameBoyColor => {
+                    self.settings.game_boy_settings.video_scale
+                }
+                SuperShuckieEmulatorType::GameBoyAdvance => {
+                    self.settings.game_boy_advance_settings.video_scale
+                }
+                SuperShuckieEmulatorType::NintendoDS => {
+                    self.settings.nintendo_ds_settings.video_scale
+                }
+            },
         };
 
         self.core.read_screens(|screens| {
@@ -1568,14 +1796,17 @@ impl SuperShuckieFrontend {
     }
 
     fn apply_turbo(&mut self, turbo: f64) {
-        if !self.settings.replay.ignore_speed_changes_in_replays && self.get_replay_playback_stats().is_some() {
-            return
+        if !self.settings.replay.ignore_speed_changes_in_replays
+            && self.get_replay_playback_stats().is_some()
+        {
+            return;
         }
 
         let base_speed = self.settings.emulation.base_speed_multiplier;
         let max_speed = self.settings.emulation.turbo_speed_multiplier * base_speed;
         let total_speed = base_speed + (max_speed - base_speed) * turbo;
-        self.core.set_speed(Speed::from_multiplier_float(total_speed));
+        self.core
+            .set_speed(Speed::from_multiplier_float(total_speed));
     }
 
     #[inline]
@@ -1588,7 +1819,7 @@ impl SuperShuckieFrontend {
     pub fn is_pokeabyte_enabled(&self) -> Result<bool, &UTF8CString> {
         match self.pokeabyte_error.as_ref() {
             Some(e) => Err(e),
-            None => Ok(self.settings.pokeabyte.enabled)
+            None => Ok(self.settings.pokeabyte.enabled),
         }
     }
 
@@ -1600,7 +1831,10 @@ impl SuperShuckieFrontend {
             Ok(_) => Ok(()),
             Err(e) => {
                 self.pokeabyte_error = Some(e.into());
-                Err(self.pokeabyte_error.as_ref().expect("pokeabyte_error was just set earlier..."))
+                Err(self
+                    .pokeabyte_error
+                    .as_ref()
+                    .expect("pokeabyte_error was just set earlier..."))
             }
         }
     }
@@ -1609,7 +1843,7 @@ impl SuperShuckieFrontend {
     pub fn get_external_commands_enabled(&self) -> Result<bool, &UTF8CString> {
         match self.external_commands_error.as_ref() {
             Some(e) => Err(e),
-            None => Ok(self.settings.external_commands.enabled)
+            None => Ok(self.settings.external_commands.enabled),
         }
     }
 
@@ -1619,19 +1853,22 @@ impl SuperShuckieFrontend {
         self.external_commands_error = None;
         if !enabled {
             self.web_server = None;
-            return Ok(())
+            return Ok(());
         }
         if self.web_server.is_some() {
-            return Ok(())
+            return Ok(());
         }
         match SuperShuckieWebserver::new("127.0.0.1:30158") {
             Ok(n) => {
                 self.web_server = Some(n);
                 Ok(())
-            },
+            }
             Err(e) => {
                 self.external_commands_error = Some(e.into());
-                Err(self.external_commands_error.as_ref().expect("??? we just set it"))
+                Err(self
+                    .external_commands_error
+                    .as_ref()
+                    .expect("??? we just set it"))
             }
         }
     }
@@ -1640,11 +1877,9 @@ impl SuperShuckieFrontend {
     pub fn get_replay_state(&self) -> SuperShuckieReplayState {
         if self.get_replay_playback_stats().is_some() {
             SuperShuckieReplayState::Playback
-        }
-        else if self.get_replay_file_info().is_some() {
+        } else if self.get_replay_file_info().is_some() {
             SuperShuckieReplayState::Recording
-        }
-        else {
+        } else {
             SuperShuckieReplayState::NoReplay
         }
     }
@@ -1678,8 +1913,17 @@ impl SuperShuckieFrontend {
 
     fn reload_game_boy_if_needed(&mut self) {
         let current = match self.emulator_type {
-            Some(n) if matches!(n, SuperShuckieEmulatorType::GameBoy | SuperShuckieEmulatorType::GameBoyColor | SuperShuckieEmulatorType::GameBoySGB2) => n,
-            _ => return
+            Some(n)
+                if matches!(
+                    n,
+                    SuperShuckieEmulatorType::GameBoy
+                        | SuperShuckieEmulatorType::GameBoyColor
+                        | SuperShuckieEmulatorType::GameBoySGB2
+                ) =>
+            {
+                n
+            }
+            _ => return,
         };
 
         let Some(rom) = self.loaded_rom_data.as_ref() else {
@@ -1697,7 +1941,7 @@ impl SuperShuckieFrontend {
     fn choose_for_game_boy(&self, data: &[u8]) -> SuperShuckieEmulatorType {
         let game_boy = match self.settings.game_boy_settings.sgb {
             true => SuperShuckieEmulatorType::GameBoySGB2,
-            false => SuperShuckieEmulatorType::GameBoy
+            false => SuperShuckieEmulatorType::GameBoy,
         };
 
         match self.settings.game_boy_settings.gbc_mode {
@@ -1706,11 +1950,10 @@ impl SuperShuckieFrontend {
             GameBoyMode::GBInGBMode => {
                 if data.get(0x143).copied() == Some(0x00) {
                     game_boy
-                }
-                else {
+                } else {
                     SuperShuckieEmulatorType::GameBoyColor
                 }
-            },
+            }
         }
     }
 }
@@ -1720,12 +1963,12 @@ impl SuperShuckieFrontend {
 pub enum SuperShuckieReplayState {
     NoReplay,
     Recording,
-    Playback
+    Playback,
 }
 
 fn list_files_in_dir_with_extension(dir: &Path, extension: &str) -> Vec<UTF8CString> {
     let Ok(n) = std::fs::read_dir(dir) else {
-        return Vec::new()
+        return Vec::new();
     };
 
     let mut options = Vec::new();
@@ -1733,16 +1976,16 @@ fn list_files_in_dir_with_extension(dir: &Path, extension: &str) -> Vec<UTF8CStr
         let Ok(item) = item else { continue };
         let path = item.path();
         if path.extension() != Some(extension.as_ref()) {
-            continue
+            continue;
         }
         if !path.is_file() {
-            continue
+            continue;
         }
         let Some(stem) = path.file_stem() else {
-            continue
+            continue;
         };
         let Some(stem_utf8) = stem.to_str() else {
-            continue
+            continue;
         };
         options.push(stem_utf8.into());
     }
@@ -1780,9 +2023,8 @@ fn list_files_in_dir_with_extension(dir: &Path, extension: &str) -> Vec<UTF8CStr
 #[derive(Copy, Clone, Debug)]
 pub struct SuperShuckieReplayTimes {
     pub total_frames: u32,
-    pub total_milliseconds: u32
+    pub total_milliseconds: u32,
 }
-
 
 /// Info of the replay file.
 pub struct ReplayFileInfo {
@@ -1793,7 +2035,7 @@ pub struct ReplayFileInfo {
     pub final_replay_path: PathBuf,
 
     /// Path to the temp file being recorded
-    pub temp_replay_path: PathBuf
+    pub temp_replay_path: PathBuf,
 }
 
 #[derive(Clone, Debug, Default)]

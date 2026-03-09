@@ -57,6 +57,32 @@ if(SCRIPT_BUILD)
     )
 endif()
 
+add_executable(supershuckie-benchmark
+    src/benchmark_main.cpp
+)
+set_property(TARGET supershuckie-benchmark PROPERTY CXX_STANDARD 20)
+target_include_directories(supershuckie-benchmark
+    PRIVATE "${CMAKE_SOURCE_DIR}/../supershuckie-frontend-c/include"
+)
+target_link_libraries(supershuckie-benchmark
+    PRIVATE supershuckie_frontend_c
+)
+
+if(SCRIPT_BUILD)
+    target_link_libraries(supershuckie-benchmark
+        PRIVATE ${MELONDS_CORE}
+        PRIVATE ${MELONDS_TEAKRA}
+        PRIVATE ${MGBA_CORE}
+    )
+endif()
+
+if(${APPLE})
+    find_library(COREFOUNDATION_FRAMEWORK CoreFoundation REQUIRED)
+    target_link_libraries(supershuckie-benchmark
+        PRIVATE ${COREFOUNDATION_FRAMEWORK}
+    )
+endif()
+
 
 if(${WIN32})
     target_link_libraries(supershuckie-cpp-static PUBLIC dwmapi)
